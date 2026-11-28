@@ -34,6 +34,7 @@ enum JobStorageError: Error {
     case jobAlreadyExists
     case jobNotFound(jobID: UUID)
     case jobArchived(jobID: UUID)
+    case lastActiveJob
     case multipleJobsFound
     case invalidWorkTypeAddition(underlying: JobValidationError)
     case workTypeNotFound(workTypeID: UUID)

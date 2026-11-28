@@ -21,9 +21,11 @@ struct JobSelectionItem: Equatable {
 
 final class JobSelectionView: UIView {
     let tableView = UITableView(frame: .zero, style: .insetGrouped)
+    private let supportsSwipeActions: Bool
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
+    init(supportsSwipeActions: Bool = false) {
+        self.supportsSwipeActions = supportsSwipeActions
+        super.init(frame: .zero)
         backgroundColor = .systemGroupedBackground
         tableView.translatesAutoresizingMaskIntoConstraints = false
         tableView.rowHeight = UITableView.automaticDimension
@@ -45,6 +47,11 @@ final class JobSelectionView: UIView {
         let cell = tableView.dequeueReusableCell(withIdentifier: "Job")
             ?? UITableViewCell(style: .subtitle, reuseIdentifier: "Job")
         var content = UIListContentConfiguration.subtitleCell()
+        if supportsSwipeActions && !item.isArchived {
+            // Leave space for the system action icon and label at standard text sizes.
+            content.directionalLayoutMargins.top = 22
+            content.directionalLayoutMargins.bottom = 22
+        }
         content.text = item.displayName
         content.secondaryText = item.isArchived
             ? "\(item.metadata)\n\(JobSelectionStrings.archivedStatus)" : item.metadata

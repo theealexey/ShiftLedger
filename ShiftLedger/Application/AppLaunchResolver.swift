@@ -1,4 +1,7 @@
 import Foundation
+#if DEBUG
+import CoreData
+#endif
 
 @MainActor
 enum AppLaunchDestination: Equatable {
@@ -65,6 +68,11 @@ final class AppLaunchResolver {
         let catalog = try jobStorage.loadCatalog()
 
 #if DEBUG
+        if arguments.contains("-ui-testing-seed-job-archive"), catalog.isEmpty,
+           ProcessInfo.processInfo.environment["SHIFTLEDGER_UI_TEST_STORE"] == "1" {
+            try seedJobArchiveFixture(in: stack, count: arguments.contains("-ui-testing-single-active-job") ? 1 : 2)
+            return try jobStorage.loadCatalog()
+        }
         if arguments.contains("-ui-testing-seed-job"), catalog.isEmpty {
             let job = try Job(
                 currencyCode: "SEK",
@@ -86,4 +94,42 @@ final class AppLaunchResolver {
 
         return catalog
     }
+
+#if DEBUG
+    // The production Job creation path creates one Job. UI tests seed the existing
+    // multi-Job catalog directly in the explicitly isolated test store.
+    private func seedJobArchiveFixture(in stack: CoreDataStack, count: Int) throws {
+        let context = stack.viewContext
+        var jobs: [(UUID, UUID)] = []
+        for index in 0..<count {
+            let job = JobEntity(context: context)
+            job.id = UUID()
+            job.name = index == 0 && count > 1 ? "Primary Job with a long catalog name" : nil
+            job.currencyCode = "EUR"
+            job.timeZoneIdentifier = "Europe/Stockholm"
+            job.payPeriodKind = "perShift"
+            job.createdAt = Date(timeIntervalSinceReferenceDate: Double(index))
+            let type = WorkTypeEntity(context: context)
+            type.id = UUID()
+            type.name = "Lectures"
+            type.basePayKind = "fixedPerShift"
+            type.job = job
+            let rate = PayRateV7Entity(context: context)
+            rate.id = UUID()
+            rate.amount = "100.004"
+            rate.job = job
+            rate.workType = type
+            jobs.append((job.id, type.id))
+        }
+        try context.save()
+        let shifts = ShiftStorage(stack: stack)
+        for (jobID, workTypeID) in jobs {
+            for day in 0..<2 {
+                let start = Date(timeIntervalSince1970: 1_791_446_400 + Double(day) * 86_400)
+                try shifts.save(Shift(jobID: jobID, workTypeID: workTypeID, start: start,
+                                      end: start.addingTimeInterval(3600)), forJobID: jobID)
+            }
+        }
+    }
+#endif
 }

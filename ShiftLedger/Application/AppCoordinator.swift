@@ -115,12 +115,14 @@ final class AppCoordinator {
         installRoot(navigationController)
     }
 
-    private func installJobSelection(catalog: [JobCatalogEntry], composition: AppFlowComposition) {
+    private func installJobSelection(
+        catalog: [JobCatalogEntry], composition: AppFlowComposition, archiveCatalogFailed: Bool = false
+    ) {
         let navigationController = makeNavigationController()
         let controller = JobSelectionAssembly.make(catalog: catalog)
-        controller.onSelectJob = { [weak self, weak controller] id in
-            guard let self, let controller,
-                  case .jobSelection = self.activeFlow else { return }
+        controller.onSelectJob = { [weak self, weak controller, weak navigationController] id in
+            guard let self, let controller, let navigationController,
+                  self.isCurrentSelection(controller, in: navigationController) else { return }
             do {
                 let job = try composition.resolveSelectedJob(id: id)
                 self.installMainFlow(job: job, composition: composition)
@@ -128,17 +130,29 @@ final class AppCoordinator {
                 controller.presentSelectionError()
             }
         }
-        controller.onReload = { [weak controller] in
+        controller.onReload = { [weak self, weak controller, weak navigationController] in
+            guard let self, let controller, let navigationController,
+                  self.isCurrentSelection(controller, in: navigationController) else { return }
             do {
-                controller?.reload(items: try composition.loadJobSelectionItems())
+                controller.reload(items: try composition.loadJobSelectionItems())
             } catch {
-                controller?.presentSelectionError()
+                controller.presentSelectionError()
+            }
+        }
+        controller.onArchive = { [weak self, weak controller, weak navigationController] id in
+            guard let self, let controller, let navigationController,
+                  self.isCurrentSelection(controller, in: navigationController),
+                  self.archive(id, composition: composition, presentingErrorsIn: controller) else { return }
+            do {
+                controller.reload(items: try composition.loadJobSelectionItems())
+                UIAccessibility.post(notification: .layoutChanged, argument: nil)
+            } catch {
+                controller.showArchiveCatalogFailure()
             }
         }
         controller.onSelectArchivedJob = { [weak self, weak controller, weak navigationController] id in
             guard let self, let controller, let navigationController,
-                  case .jobSelection = self.activeFlow,
-                  navigationController.topViewController === controller else { return }
+                  self.isCurrentSelection(controller, in: navigationController) else { return }
             do {
                 let history = try composition.makeArchivedJobHistory(id: id)
                 navigationController.pushViewController(history, animated: true)
@@ -147,8 +161,26 @@ final class AppCoordinator {
             }
         }
         navigationController.setViewControllers([controller], animated: false)
+        if archiveCatalogFailed { controller.showArchiveCatalogFailure() }
         activeFlow = .jobSelection(navigationController)
         installRoot(navigationController)
+    }
+
+    private func isCurrentSelection(_ controller: JobSelectionViewController, in navigation: UINavigationController) -> Bool {
+        guard case let .jobSelection(current) = activeFlow else { return false }
+        return current === navigation && navigation.topViewController === controller
+    }
+
+    private func archive(_ id: UUID, composition: AppFlowComposition, presentingErrorsIn controller: UIViewController) -> Bool {
+        do {
+            try composition.archiveJob(id: id)
+            return true
+        } catch JobStorageError.lastActiveJob {
+            controller.presentJobArchiveMessage(JobArchiveStrings.lastActive)
+        } catch {
+            controller.presentJobArchiveMessage(JobArchiveStrings.failed)
+        }
+        return false
     }
 
     private func installMainFlow(
@@ -164,6 +196,24 @@ final class AppCoordinator {
             makeNavigationController: makeNavigationController
         )
 
+        coordinator.loadArchiveDetails = { id in
+            let items = try composition.loadJobSelectionItems()
+            let active = items.filter { !$0.isArchived }
+            let name = items.first(where: { $0.id == id })?.displayName ?? JobArchiveStrings.currentJob
+            return (name, active.contains(where: { $0.id == id }) && active.count > 1)
+        }
+        coordinator.onArchiveJob = { [weak self, weak coordinator] id, controller in
+            guard let self, let coordinator,
+                  case let .main(current) = self.activeFlow, current === coordinator,
+                  controller.viewIfLoaded?.window != nil,
+                  self.archive(id, composition: composition, presentingErrorsIn: controller) else { return }
+            do {
+                let catalog = try composition.loadJobSelectionCatalog()
+                self.installJobSelection(catalog: catalog, composition: composition)
+            } catch {
+                self.installJobSelection(catalog: [], composition: composition, archiveCatalogFailed: true)
+            }
+        }
         coordinator.start()
         activeFlow = .main(coordinator)
         installRoot(coordinator.tabBarController)

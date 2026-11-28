@@ -312,6 +312,30 @@ final class JobStorage {
         try makeJob(from: job(id: jobID))
     }
 
+    func archiveJob(id jobID: UUID) throws {
+        guard !context.hasChanges else {
+            throw JobStorageError.pendingContextChanges
+        }
+        let target = try writableJob(id: jobID)
+        let request = NSFetchRequest<JobEntity>(entityName: "JobEntity")
+        request.predicate = NSPredicate(format: "isArchived == NO")
+        let count: Int
+        do {
+            count = try context.count(for: request)
+        } catch {
+            throw JobStorageError.fetchFailed(underlying: error)
+        }
+        guard count > 1 else { throw JobStorageError.lastActiveJob }
+
+        target.isArchived = true
+        do {
+            try context.save()
+        } catch {
+            context.rollback()
+            throw JobStorageError.saveFailed(underlying: error)
+        }
+    }
+
     func loadCatalog() throws -> [JobCatalogEntry] {
         let request = NSFetchRequest<JobEntity>(entityName: "JobEntity")
         let entities: [JobEntity]

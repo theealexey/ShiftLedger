@@ -5,6 +5,97 @@ import Testing
 
 @MainActor
 struct JobStorageTests {
+    @Test func archivesOnlyRequestedJobAndPreservesFinancialHistoryAfterReopen() async throws {
+        let fixture = try await JobSelectionTestStore.make()
+        defer { try? fixture.close() }
+        let target = try fixture.insertJob(index: 1, name: "Lecturer")
+        let targetID = target.id
+        let remainingID = try fixture.insertJob(index: 2).id
+        _ = try fixture.insertJob(index: 3, archived: true)
+        let context = fixture.stack.viewContext
+        let workType = try #require(target.workTypes?.allObjects.first as? WorkTypeEntity)
+        let rate = try #require(workType.payRates?.allObjects.first as? PayRateV7Entity)
+        rate.amount = "100.004000000000001"
+        try context.save()
+        let start = Date(timeIntervalSince1970: 1_791_446_400)
+        let shift = try Shift(jobID: targetID, workTypeID: workType.id, start: start,
+                              end: start.addingTimeInterval(3600),
+                              unpaidBreak: .init(start: start.addingTimeInterval(600), end: start.addingTimeInterval(900)))
+        let shifts = ShiftStorage(stack: fixture.stack)
+        try shifts.save(shift, forJobID: targetID)
+        workType.isArchived = true
+        try context.save()
+        let storage = JobStorage(stack: fixture.stack)
+        let before = try storage.loadCatalog()
+        let financialJob = try storage.load(forJobID: targetID)
+        let period = try financialJob.payCalculationPeriod(for: shift)
+        let gross = try financialJob.expectedGrossBreakdown(for: period, from: [shift]).expectedGross
+
+        try storage.archiveJob(id: targetID)
+        let saved = try storage.loadCatalog()
+        #expect(saved == before.map { entry in
+            JobCatalogEntry(job: entry.job, name: entry.name, isArchived: entry.isArchived || entry.job.id == targetID)
+        })
+        #expect(try shifts.loadAll(forJobID: targetID) == [shift])
+        do {
+            try shifts.delete(id: shift.id, inJobID: targetID)
+            Issue.record("Archived Shift was writable")
+        } catch ShiftStorageError.jobArchived(let id) {
+            #expect(id == targetID)
+        }
+        do {
+            try storage.archiveJob(id: remainingID)
+            Issue.record("Last active Job was archived")
+        } catch JobStorageError.lastActiveJob { }
+
+        try close(fixture.stack)
+        let reopened = try await CoreDataStack.load(storeURL: fixture.storeURL)
+        defer { try? close(reopened) }
+        #expect(try JobStorage(stack: reopened).loadCatalog() == saved)
+        #expect(try ShiftStorage(stack: reopened).loadAll(forJobID: targetID) == [shift])
+        let history = try ArchivedJobHistoryAssembly.load(id: targetID, stack: reopened)
+        #expect(history.total == gross)
+        #expect(history.rows.map(\.id) == [shift.id])
+    }
+
+    @Test(arguments: ["unknown", "duplicate", "archived", "pending", "readOnly"])
+    func archiveRejectsInvalidRequestsAndRollsBack(reason: String) async throws {
+        let fixture = try await JobSelectionTestStore.make()
+        defer { try? fixture.close() }
+        let target = try fixture.insertJob(index: 1, archived: reason == "archived")
+        let id = target.id
+        let other = try fixture.insertJob(index: 2)
+        let context = fixture.stack.viewContext
+        if reason == "duplicate" {
+            other.id = id
+            try context.save()
+        } else if reason == "pending" {
+            other.name = "Unrelated edit"
+        } else if reason == "readOnly" {
+            let url = try #require(context.persistentStoreCoordinator?.persistentStores.first?.url)
+            try close(fixture.stack)
+            let coordinator = try #require(context.persistentStoreCoordinator)
+            _ = try coordinator.addPersistentStore(ofType: NSSQLiteStoreType, configurationName: nil,
+                                                   at: url, options: [NSReadOnlyPersistentStoreOption: true])
+        }
+        do {
+            try JobStorage(stack: fixture.stack).archiveJob(id: reason == "unknown" ? UUID() : id)
+            Issue.record("Archive unexpectedly succeeded")
+        } catch JobStorageError.jobNotFound where reason == "unknown" {
+        } catch JobStorageError.corruptedData(.duplicateJobIdentity(let duplicate)) where reason == "duplicate" {
+            #expect(duplicate == id)
+        } catch JobStorageError.jobArchived(let archived) where reason == "archived" {
+            #expect(archived == id)
+        } catch JobStorageError.pendingContextChanges where reason == "pending" {
+            #expect(context.hasChanges)
+            #expect(other.name == "Unrelated edit")
+        } catch JobStorageError.saveFailed where reason == "readOnly" {
+            #expect(!context.hasChanges)
+        }
+        let jobs = try context.fetch(NSFetchRequest<JobEntity>(entityName: "JobEntity"))
+        #expect(jobs.filter(\.isArchived).count == (reason == "archived" ? 1 : 0))
+    }
+
     private let renameJobID = UUID(uuid: (0x79, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1))
     private let renameTargetID = UUID(uuid: (0x79, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2))
     private let renameOtherID = UUID(uuid: (0x79, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3))

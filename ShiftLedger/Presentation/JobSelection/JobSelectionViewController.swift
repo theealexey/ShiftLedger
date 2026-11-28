@@ -4,8 +4,10 @@ final class JobSelectionViewController: UIViewController, UITableViewDataSource,
     var onSelectJob: ((UUID) -> Void)?
     var onSelectArchivedJob: ((UUID) -> Void)?
     var onReload: (() -> Void)?
+    var onArchive: ((UUID) -> Void)?
+    private var catalogUnavailable = false
     private var items: [JobSelectionItem]
-    private let selectionView = JobSelectionView()
+    private let selectionView = JobSelectionView(supportsSwipeActions: true)
 
     init(items: [JobSelectionItem]) {
         self.items = items
@@ -26,7 +28,21 @@ final class JobSelectionViewController: UIViewController, UITableViewDataSource,
 
     func reload(items: [JobSelectionItem]) {
         self.items = items
+        catalogUnavailable = false
+        navigationItem.rightBarButtonItem = nil
         selectionView.tableView.reloadData()
+    }
+
+    func showArchiveCatalogFailure() {
+        loadViewIfNeeded()
+        items = []
+        catalogUnavailable = true
+        selectionView.tableView.reloadData()
+        let retry = UIBarButtonItem(title: JobSelectionStrings.retry, primaryAction: UIAction { [weak self] _ in
+            self?.onReload?()
+        })
+        retry.accessibilityIdentifier = "jobSelection.retryCatalog"
+        navigationItem.rightBarButtonItem = retry
     }
 
     func presentSelectionError() {
@@ -50,7 +66,9 @@ final class JobSelectionViewController: UIViewController, UITableViewDataSource,
     }
 
     func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        section == 0 && rows(in: 0).isEmpty ? JobSelectionStrings.noActive : nil
+        guard section == 0 else { return nil }
+        if catalogUnavailable { return JobArchiveStrings.catalogFailed }
+        return rows(in: 0).isEmpty ? JobSelectionStrings.noActive : nil
     }
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
@@ -58,7 +76,37 @@ final class JobSelectionViewController: UIViewController, UITableViewDataSource,
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        selectionView.cell(for: rows(in: indexPath.section)[indexPath.row])
+        let item = rows(in: indexPath.section)[indexPath.row]
+        let cell = selectionView.cell(for: item)
+        cell.accessibilityCustomActions = item.isArchived ? nil : [
+            UIAccessibilityCustomAction(name: JobArchiveStrings.title) { [weak self] _ in
+                self?.requestArchive(id: item.id) ?? false
+            }
+        ]
+        return cell
+    }
+
+    func tableView(
+        _ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath
+    ) -> UISwipeActionsConfiguration? {
+        guard let item = item(at: indexPath), !item.isArchived else { return nil }
+        let id = item.id
+        let action = UIContextualAction(style: .normal, title: JobArchiveStrings.swipeTitle) { [weak self] _, _, complete in
+            complete(self?.requestArchive(id: id) ?? false)
+        }
+        action.image = UIImage(systemName: "archivebox")
+        action.backgroundColor = .systemBlue
+        let configuration = UISwipeActionsConfiguration(actions: [action])
+        configuration.performsFirstActionWithFullSwipe = false
+        return configuration
+    }
+
+    private func requestArchive(id: UUID) -> Bool {
+        guard let item = items.first(where: { $0.id == id && !$0.isArchived }),
+              onArchive != nil else { return false }
+        return presentJobArchivePrompt(name: item.displayName, canArchive: items.lazy.filter { !$0.isArchived }.prefix(2).count == 2) {
+            [weak self] in self?.onArchive?(id)
+        }
     }
 
     func tableView(_ tableView: UITableView, willSelectRowAt indexPath: IndexPath) -> IndexPath? {

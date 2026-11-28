@@ -197,6 +197,76 @@
         "ru" : { "stringUnit" : { "state" : "translated", "value" : "Работа отсутствует, больше не находится в архиве или её историю не удалось загрузить. Повторите попытку, чтобы обновить список." } }
       }
     },
+    "jobArchive.compactTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Archive job" } },
+        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Работу в архив" } }
+      }
+    },
+    "jobArchive.confirmationTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Archive job?" } },
+        "ru" : { "stringUnit" : { "state" : "translated", "value" : "В архив?" } }
+      }
+    },
+    "jobArchive.confirmationAction" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Archive" } },
+        "ru" : { "stringUnit" : { "state" : "translated", "value" : "В архив" } }
+      }
+    },
+    "jobArchive.title" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Archive job" } },
+        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Архивировать работу" } }
+      }
+    },
+    "jobArchive.swipe" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Archive" } },
+        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Архивировать" } }
+      }
+    },
+    "jobArchive.currentJob" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Current job" } },
+        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Текущая работа" } }
+      }
+    },
+    "jobArchive.lastActive" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "The last active job cannot be archived." } },
+        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Последнюю активную работу нельзя архивировать." } }
+      }
+    },
+    "jobArchive.failed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Could not archive the job. Try again." } },
+        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Не удалось архивировать работу. Попробуйте ещё раз." } }
+      }
+    },
+    "jobArchive.catalogFailed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "The job was archived, but the job list could not be loaded. Retry loading the list." } },
+        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Работа в архиве, но список работ не загрузился. Повторите загрузку списка." } }
+      }
+    },
+    "jobArchive.confirmation" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "“%@”\nSaved shifts, work types and pay rates will be kept." } },
+        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Смены, типы работ и ставки сохранятся.\n«%@»" } }
+      }
+    },
     "jobSelection.title" : {
       "extractionState" : "manual",
       "localizations" : {

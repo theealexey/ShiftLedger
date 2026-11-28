@@ -5,6 +5,149 @@ import Testing
 
 @MainActor
 struct AppCoordinatorTests {
+    @Test func selectionArchiveCatalogFailureClearsRowsAndRetryOnlyReloads() async throws {
+        let fixture = try await JobSelectionTestStore.make()
+        defer { try? fixture.close() }
+        let target = try fixture.insertJob(index: 1, name: "Archive target")
+        let other = try fixture.insertJob(index: 2, name: "Other job")
+        let id = target.id
+        let otherID = other.id
+        let context = fixture.stack.viewContext
+        let storage = JobStorage(stack: fixture.stack)
+        let catalog = try storage.loadCatalog()
+        let composition = AppFlowComposition(stack: fixture.stack)
+        let window = makeWindow()
+        let coordinator = AppCoordinator(window: window, resolveLaunch: {
+            AppLaunchResolution(composition: composition, destination: .jobSelection(catalog))
+        })
+        defer { tearDown(window, coordinator: coordinator) }
+        coordinator.start()
+        try await waitUntil { (window.rootViewController as? UINavigationController)?.topViewController is JobSelectionViewController }
+        let navigation = try #require(window.rootViewController as? UINavigationController)
+        let selection = try #require(navigation.topViewController as? JobSelectionViewController)
+        selection.loadViewIfNeeded()
+        let table = try #require(selection.view as? JobSelectionView).tableView
+        #expect(selection.tableView(table, numberOfRowsInSection: 0) == 2)
+
+        other.timeZoneIdentifier = "Invalid/Zone"
+        try context.save()
+        selection.onArchive?(id)
+        #expect(target.isArchived)
+        #expect(!other.isArchived)
+        #expect(window.rootViewController === navigation)
+        #expect(selection.tableView(table, numberOfRowsInSection: 0) == 0)
+        #expect(selection.tableView(table, numberOfRowsInSection: 1) == 0)
+        #expect(selection.tableView(table, willSelectRowAt: IndexPath(row: 0, section: 0)) == nil)
+        #expect(selection.navigationItem.rightBarButtonItem?.accessibilityIdentifier == "jobSelection.retryCatalog")
+
+        other.timeZoneIdentifier = "Europe/Stockholm"
+        try context.save()
+        selection.onReload?()
+        #expect(selection.navigationItem.rightBarButtonItem == nil)
+        #expect(selection.tableView(table, numberOfRowsInSection: 0) == 1)
+        #expect(selection.tableView(table, numberOfRowsInSection: 1) == 1)
+        let restored = try storage.loadCatalog()
+        #expect(restored.first { $0.job.id == id }?.isArchived == true)
+        #expect(restored.first { $0.job.id == otherID }?.isArchived == false)
+        selection.onSelectArchivedJob?(id)
+        #expect(navigation.topViewController is ArchivedJobHistoryViewController)
+    }
+
+    @Test func archiveSwipeAndAccessibilityActionsFollowRowStatus() throws {
+        let active = JobSelectionItem(id: UUID(), name: "Active", currencyCode: "EUR",
+                                      timeZoneIdentifier: "Europe/Stockholm", isArchived: false)
+        let archived = JobSelectionItem(id: UUID(), name: "Archived", currencyCode: "EUR",
+                                        timeZoneIdentifier: "Europe/Stockholm", isArchived: true)
+        let controller = JobSelectionViewController(items: [active])
+        controller.loadViewIfNeeded()
+        let table = try #require(controller.view as? JobSelectionView).tableView
+        let index = IndexPath(row: 0, section: 0)
+        let activeCell = controller.tableView(table, cellForRowAt: index)
+        #expect(activeCell.accessibilityCustomActions?.map(\.name) == [JobArchiveStrings.title])
+        let configuration = try #require(controller.tableView(table, trailingSwipeActionsConfigurationForRowAt: index))
+        #expect(!configuration.performsFirstActionWithFullSwipe)
+        #expect(configuration.actions.count == 1)
+
+        controller.reload(items: [archived])
+        let archivedIndex = IndexPath(row: 0, section: 1)
+        let archivedCell = controller.tableView(table, cellForRowAt: archivedIndex)
+        #expect(archivedCell.accessibilityCustomActions == nil)
+        #expect(controller.tableView(table, trailingSwipeActionsConfigurationForRowAt: archivedIndex) == nil)
+    }
+
+    @Test(arguments: ["selection", "settings", "saveFailure", "catalogFailure"])
+    func archiveUsesCurrentFlowAndRecoversWithoutReplayingMutation(scenario: String) async throws {
+        let fixture = try await JobSelectionTestStore.make()
+        defer { try? fixture.close() }
+        let target = try fixture.insertJob(index: 1, name: "Current job")
+        let other = try fixture.insertJob(index: 2)
+        let context = fixture.stack.viewContext
+        let storage = JobStorage(stack: fixture.stack)
+        let composition = AppFlowComposition(stack: fixture.stack)
+        let catalog = try storage.loadCatalog()
+        let job = try storage.load(forJobID: target.id)
+        let window = makeWindow()
+        let coordinator = AppCoordinator(window: window, resolveLaunch: {
+            AppLaunchResolution(composition: composition,
+                                destination: scenario == "selection" ? .jobSelection(catalog) : .main(job))
+        })
+        defer { tearDown(window, coordinator: coordinator) }
+        coordinator.start()
+
+        if scenario == "selection" {
+            try await waitUntil { (window.rootViewController as? UINavigationController)?.topViewController is JobSelectionViewController }
+            let navigation = try #require(window.rootViewController as? UINavigationController)
+            let selection = try #require(navigation.topViewController as? JobSelectionViewController)
+            selection.onArchive?(target.id)
+            #expect(window.rootViewController === navigation)
+            #expect(target.isArchived)
+            selection.onSelectArchivedJob?(target.id)
+            #expect(navigation.topViewController is ArchivedJobHistoryViewController)
+            return
+        }
+
+        try await waitUntil { window.rootViewController is UITabBarController }
+        let tabs = try #require(window.rootViewController as? UITabBarController)
+        let navigation = try #require(tabs.viewControllers?.last as? UINavigationController)
+        tabs.selectedViewController = navigation
+        let settings = try #require(navigation.topViewController as? SettingsViewController)
+        settings.loadViewIfNeeded()
+        window.layoutIfNeeded()
+        let details = try #require(settings.onArchiveDetails)
+        #expect(try details().name == "Current job")
+        #expect(try details().canArchive)
+        if scenario == "catalogFailure" {
+            other.timeZoneIdentifier = "Invalid/Zone"
+            try context.save()
+        } else if scenario == "saveFailure" {
+            other.name = "Pending"
+        }
+        let confirm = try #require(settings.onArchiveConfirmed)
+        confirm()
+        if scenario == "saveFailure" {
+            #expect(window.rootViewController === tabs)
+            #expect(!target.isArchived)
+            #expect(context.hasChanges)
+            return
+        }
+        #expect(target.isArchived)
+        let selectionNav = try #require(window.rootViewController as? UINavigationController)
+        let selection = try #require(selectionNav.topViewController as? JobSelectionViewController)
+        if scenario == "catalogFailure" {
+            #expect(selection.navigationItem.rightBarButtonItem?.accessibilityIdentifier == "jobSelection.retryCatalog")
+            other.timeZoneIdentifier = "Europe/Stockholm"
+            try context.save()
+            selection.onReload?()
+            #expect(selection.navigationItem.rightBarButtonItem == nil)
+        }
+        #expect(window.rootViewController === selectionNav)
+        confirm() // A stale callback cannot replace the current flow.
+        #expect(window.rootViewController === selectionNav)
+        #expect(!other.isArchived)
+        selection.onSelectArchivedJob?(target.id)
+        #expect(selectionNav.topViewController is ArchivedJobHistoryViewController)
+    }
+
     @Test("Selecting Job B validates fresh persistence and keeps one navigation owner")
     func selectingJobInstallsScopedMainFlow() async throws {
         let fixture = try await JobSelectionTestStore.make()
@@ -55,8 +198,10 @@ struct AppCoordinatorTests {
         #expect(hero.text == OverviewFormatting.heroAmount(
             200, currencyCode: jobB.currencyCode, locale: CurrencySelectionItem.applicationDisplayLocale
         ))
-        let selectedCard: UIControl = try requireView("overview.shift.\(distinctShiftB.id.uuidString)", in: overview.view)
-        #expect(selectedCard.accessibilityTraits.contains(.selected))
+        let selectedCard: UIControl = try requireView("home.recentShift.\(distinctShiftB.id.uuidString)", in: overview.view)
+        #expect(selectedCard.accessibilityTraits.contains(.button))
+        let initialCount: UIView = try requireView("home.savedShifts", in: overview.view)
+        #expect(initialCount.accessibilityValue == "1")
         overview.onAddShift?()
         let add = try #require(home.topViewController as? AddShiftViewController)
         _ = home.popViewController(animated: false)
@@ -73,11 +218,10 @@ struct AppCoordinatorTests {
         #expect(saved.jobID == jobB.id)
         #expect(try storage.loadAll(forJobID: jobA.id) == [shiftA])
         #expect(home.topViewController === overview)
-        let savedCard: UIControl = try requireView("overview.shift.\(saved.id.uuidString)", in: overview.view)
-        #expect(savedCard.accessibilityTraits.contains(.selected))
+        let savedCount: UIView = try requireView("home.savedShifts", in: overview.view)
+        #expect(savedCount.accessibilityValue == "2")
+        let savedCard: UIControl = try requireView("home.recentShift.\(saved.id.uuidString)", in: overview.view)
         savedCard.sendActions(for: .touchUpInside)
-        let editButton: UIButton = try requireView("overview.shift.\(saved.id.uuidString).edit", in: overview.view)
-        editButton.sendActions(for: .touchUpInside)
         let edit = try #require(home.topViewController as? EditShiftViewController)
         let editedDates = try makeShift(day: 23, workTypeID: saved.workTypeID, jobID: jobB.id)
         edit.loadViewIfNeeded()
@@ -501,8 +645,10 @@ struct AppCoordinatorTests {
     @Test("Add Shift saves return to the same Overview and reload persisted data")
     func addShiftReturnsAndReloads() async throws {
         try await withOverview(job: makeValidJob()) { stack, navigation, overview in
-            let empty: UIView = try requireView("overview.empty.container", in: overview.view)
-            #expect(empty.isHidden == false)
+            let empty: UIView = try requireView("home.latestShifts.empty", in: overview.view)
+            #expect(!empty.isHidden)
+            let initialCount: UIView = try requireView("home.savedShifts", in: overview.view)
+            #expect(initialCount.accessibilityValue == "0")
             overview.onAddShift?()
             let addShift = try #require(navigation.topViewController as? AddShiftViewController)
             #expect(addShift.navigationController === navigation)
@@ -514,9 +660,11 @@ struct AppCoordinatorTests {
 
             #expect(navigation.topViewController === overview)
             #expect(navigation.viewControllers.count == 1)
-            let count: UILabel = try requireView("overview.shiftCount.value", in: overview.view)
-            #expect(count.text == "1")
-            #expect(empty.isHidden)
+            let count: UIView = try requireView("home.savedShifts", in: overview.view)
+            #expect(count.accessibilityValue == "1")
+            #expect(empty.superview == nil)
+            let row: UIControl = try requireView("home.recentShift.\(persisted.id.uuidString)", in: overview.view)
+            #expect(row.accessibilityTraits.contains(.button))
             let period: UILabel = try requireView("overview.receipt.perShiftPeriod", in: overview.view)
             #expect(period.text == OverviewFormatting.perShiftHeading(
                 persisted,
@@ -558,8 +706,8 @@ struct AppCoordinatorTests {
             #expect(navigation.topViewController === overview)
             #expect(navigation.viewControllers.count == 1)
 
-            let count: UILabel = try requireView("overview.shiftCount.value", in: overview.view)
-            #expect(count.text == "1")
+            let count: UIView = try requireView("home.savedShifts", in: overview.view)
+            #expect(count.accessibilityValue == "1")
             let period: UILabel = try requireView("overview.receipt.perShiftPeriod", in: overview.view)
             #expect(period.text == OverviewFormatting.perShiftHeading(
                 persistedShift,
@@ -567,10 +715,10 @@ struct AppCoordinatorTests {
                 locale: CurrencySelectionItem.applicationDisplayLocale
             )?.date)
             let card: UIView = try requireView(
-                "overview.shift.\(persistedShift.id.uuidString)",
+                "home.recentShift.\(persistedShift.id.uuidString)",
                 in: overview.view
             )
-            #expect(card.accessibilityTraits.contains(.selected))
+            #expect(card.accessibilityTraits.contains(.button))
         }
     }
 
@@ -793,25 +941,11 @@ struct AppCoordinatorTests {
             try ShiftStorage(stack: stack).save(original, forJobID: original.jobID)
             overview.reload(selectingShiftID: original.id)
             let originalOverview = overview
-            let initiallySelectedCard: UIControl = try requireView(
-                "overview.shift.\(original.id.uuidString)",
-                in: overview.view
-            )
-            let editButton: UIButton = try requireView(
-                "overview.shift.\(original.id.uuidString).edit",
-                in: overview.view
-            )
-            #expect(initiallySelectedCard.accessibilityTraits.contains(.selected))
-            #expect(editButton.isHidden)
-
-            initiallySelectedCard.sendActions(for: .touchUpInside)
-            let expandedEditButton: UIButton = try requireView(
-                "overview.shift.\(original.id.uuidString).edit",
-                in: overview.view
-            )
-            #expect(expandedEditButton.isHidden == false)
-
-            expandedEditButton.sendActions(for: .touchUpInside)
+            let initialCount: UIView = try requireView("home.savedShifts", in: overview.view)
+            #expect(initialCount.accessibilityValue == "1")
+            let initialRow: UIControl = try requireView("home.recentShift.\(original.id.uuidString)", in: overview.view)
+            let initialLabel = initialRow.accessibilityLabel
+            initialRow.sendActions(for: .touchUpInside)
             let editShift = try #require(
                 navigation.topViewController as? EditShiftViewController
             )
@@ -843,26 +977,15 @@ struct AppCoordinatorTests {
             #expect(navigation.viewControllers.count == 1)
             #expect(navigation.viewControllers.first === originalOverview)
 
-            let card: UIView = try requireView(
-                "overview.shift.\(original.id.uuidString)",
-                in: overview.view
-            )
-            #expect(card.accessibilityTraits.contains(.selected))
-            let reloadedEditButton: UIButton = try requireView(
-                "overview.shift.\(original.id.uuidString).edit",
-                in: overview.view
-            )
-            #expect(reloadedEditButton.isHidden)
-            let reloadedCard: UIControl = try requireView(
-                "overview.shift.\(original.id.uuidString)",
-                in: overview.view
-            )
-            reloadedCard.sendActions(for: .touchUpInside)
-            let reexpandedEditButton: UIButton = try requireView(
-                "overview.shift.\(original.id.uuidString).edit",
-                in: overview.view
-            )
-            #expect(reexpandedEditButton.isHidden == false)
+            let count: UIView = try requireView("home.savedShifts", in: overview.view)
+            #expect(count.accessibilityValue == "1")
+            let row: UIControl = try requireView("home.recentShift.\(original.id.uuidString)", in: overview.view)
+            #expect(row.accessibilityLabel != initialLabel)
+            let period: UILabel = try requireView("overview.receipt.perShiftPeriod", in: overview.view)
+            #expect(period.text == OverviewFormatting.perShiftHeading(
+                persisted, timeZoneIdentifier: job.timeZoneIdentifier,
+                locale: CurrencySelectionItem.applicationDisplayLocale
+            )?.date)
             let expectedGross: UILabel = try requireView(
                 "overview.expectedGross.amount",
                 in: overview.view

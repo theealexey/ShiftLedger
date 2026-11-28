@@ -36,6 +36,8 @@ final class MainCoordinator {
     private let navigationController: UINavigationController
     private let makeNavigationController: () -> UINavigationController
     let tabBarController = UITabBarController()
+    var loadArchiveDetails: ((UUID) throws -> (name: String, canArchive: Bool))?
+    var onArchiveJob: ((UUID, SettingsViewController) -> Void)?
     private var job: Job
     private let dependencies: Dependencies
     private let overviewViewController: OverviewViewController
@@ -202,6 +204,14 @@ final class MainCoordinator {
             let active = self.job.workTypes.filter { !$0.isArchived }
             guard active.count == 1, let current = active.first else { return }
             self.navigate(to: .payRateHistory(current))
+        }
+        controller.onArchiveDetails = { [weak self] in
+            guard let self, let loadArchiveDetails else { return (JobArchiveStrings.currentJob, false) }
+            return try loadArchiveDetails(job.id)
+        }
+        controller.onArchiveConfirmed = { [weak self, weak controller] in
+            guard let self, let controller, self.settingsNavigation.topViewController === controller else { return }
+            self.onArchiveJob?(self.job.id, controller)
         }
         settingsNavigation.setViewControllers([controller], animated: false)
     }

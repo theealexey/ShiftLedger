@@ -13,8 +13,16 @@ struct AppFlowComposition {
         self.stack = stack
     }
 
+    func loadJobSelectionCatalog() throws -> [JobCatalogEntry] {
+        try JobStorage(stack: stack).loadCatalog()
+    }
+
     func loadJobSelectionItems() throws -> [JobSelectionItem] {
-        JobSelectionAssembly.items(from: try JobStorage(stack: stack).loadCatalog())
+        JobSelectionAssembly.items(from: try loadJobSelectionCatalog())
+    }
+
+    func archiveJob(id: UUID) throws {
+        try JobStorage(stack: stack).archiveJob(id: id)
     }
 
     func makeArchivedJobHistory(id: UUID) throws -> ArchivedJobHistoryViewController {

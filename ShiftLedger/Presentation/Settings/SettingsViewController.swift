@@ -19,6 +19,8 @@ struct SettingsPresentation {
 final class SettingsViewController: UIViewController {
     var onManageWorkTypes: (() -> Void)?
     var onRates: (() -> Void)?
+    var onArchiveDetails: (() throws -> (name: String, canArchive: Bool))?
+    var onArchiveConfirmed: (() -> Void)?
     var onWillAppear: (() -> Void)?
     private let model: SettingsPresentation
 
@@ -53,7 +55,22 @@ final class SettingsViewController: UIViewController {
         settingsView.workTypesButton.addAction(UIAction { [weak self] _ in
             self?.onManageWorkTypes?()
         }, for: .primaryActionTriggered)
+        settingsView.archiveButton.addAction(UIAction { [weak self] _ in
+            self?.requestArchive()
+        }, for: .primaryActionTriggered)
         view = settingsView
+    }
+
+    private func requestArchive() {
+        guard presentedViewController == nil, let onArchiveDetails else { return }
+        do {
+            let details = try onArchiveDetails()
+            presentJobArchivePrompt(name: details.name, canArchive: details.canArchive) { [weak self] in
+                self?.onArchiveConfirmed?()
+            }
+        } catch {
+            presentJobArchiveMessage(JobArchiveStrings.failed)
+        }
     }
 
     override func viewDidLoad() {
@@ -88,6 +105,7 @@ private final class SettingsView: UIView {
     let ratesButton = UIButton(type: .system)
     private(set) var ratesSection = UIView()
     let workTypesButton = UIButton(type: .system)
+    let archiveButton = UIButton(type: .system)
     let protectionSwitch = UISwitch()
     private let sections = UIStackView()
 
@@ -114,9 +132,22 @@ private final class SettingsView: UIView {
             sections.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -16),
             sections.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -32)
         ])
+        configureNavigationRow(archiveButton, title: JobArchiveStrings.title, identifier: "settings.archiveJob")
+        archiveButton.accessibilityLabel = JobArchiveStrings.title
+        archiveButton.configurationUpdateHandler = { button in
+            guard var configuration = button.configuration else { return }
+            let large = button.traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+            configuration.title = large ? JobArchiveStrings.compactTitle : JobArchiveStrings.title
+            configuration.image = large ? nil : UIImage(systemName: "chevron.forward")
+            button.configuration = configuration
+        }
+        archiveButton.registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) {
+            (button: UIButton, _) in button.setNeedsUpdateConfiguration()
+        }
         addSection(SettingsStrings.job, rows: [
             info(String(localized: "jobSetup.review.currency"), value: model.currency, id: "currency"),
-            info(String(localized: "jobSetup.review.timeZone"), value: model.timeZone, id: "timeZone")
+            info(String(localized: "jobSetup.review.timeZone"), value: model.timeZone, id: "timeZone"),
+            archiveButton
         ])
 
         configureNavigationRow(ratesButton, title: model.rateActionTitle, identifier: "settings.rates")
