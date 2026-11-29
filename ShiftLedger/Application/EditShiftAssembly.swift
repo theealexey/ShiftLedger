@@ -37,7 +37,7 @@ enum EditShiftAssembly {
         }
     }
 
-    private static func delete(
+    static func delete(
         _ shiftID: UUID,
         jobID: UUID,
         using storage: ShiftStorage

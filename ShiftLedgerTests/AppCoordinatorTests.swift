@@ -198,7 +198,7 @@ struct AppCoordinatorTests {
         #expect(hero.text == OverviewFormatting.heroAmount(
             200, currencyCode: jobB.currencyCode, locale: CurrencySelectionItem.applicationDisplayLocale
         ))
-        let selectedCard: UIControl = try requireView("home.recentShift.\(distinctShiftB.id.uuidString)", in: overview.view)
+        let selectedCard = try homeRow(distinctShiftB.id, in: overview.view)
         #expect(selectedCard.accessibilityTraits.contains(.button))
         let initialCount: UIView = try requireView("home.savedShifts", in: overview.view)
         #expect(initialCount.accessibilityValue == "1")
@@ -220,8 +220,8 @@ struct AppCoordinatorTests {
         #expect(home.topViewController === overview)
         let savedCount: UIView = try requireView("home.savedShifts", in: overview.view)
         #expect(savedCount.accessibilityValue == "2")
-        let savedCard: UIControl = try requireView("home.recentShift.\(saved.id.uuidString)", in: overview.view)
-        savedCard.sendActions(for: .touchUpInside)
+        let savedCard = try homeRow(saved.id, in: overview.view)
+        try selectHomeRow(savedCard, in: overview.view)
         let edit = try #require(home.topViewController as? EditShiftViewController)
         let editedDates = try makeShift(day: 23, workTypeID: saved.workTypeID, jobID: jobB.id)
         edit.loadViewIfNeeded()
@@ -662,8 +662,8 @@ struct AppCoordinatorTests {
             #expect(navigation.viewControllers.count == 1)
             let count: UIView = try requireView("home.savedShifts", in: overview.view)
             #expect(count.accessibilityValue == "1")
-            #expect(empty.superview == nil)
-            let row: UIControl = try requireView("home.recentShift.\(persisted.id.uuidString)", in: overview.view)
+            #expect(empty.isHidden)
+            let row = try homeRow(persisted.id, in: overview.view)
             #expect(row.accessibilityTraits.contains(.button))
             let period: UILabel = try requireView("overview.receipt.perShiftPeriod", in: overview.view)
             #expect(period.text == OverviewFormatting.perShiftHeading(
@@ -714,10 +714,7 @@ struct AppCoordinatorTests {
                 timeZoneIdentifier: job.timeZoneIdentifier,
                 locale: CurrencySelectionItem.applicationDisplayLocale
             )?.date)
-            let card: UIView = try requireView(
-                "home.recentShift.\(persistedShift.id.uuidString)",
-                in: overview.view
-            )
+            let card = try homeRow(persistedShift.id, in: overview.view)
             #expect(card.accessibilityTraits.contains(.button))
         }
     }
@@ -943,9 +940,9 @@ struct AppCoordinatorTests {
             let originalOverview = overview
             let initialCount: UIView = try requireView("home.savedShifts", in: overview.view)
             #expect(initialCount.accessibilityValue == "1")
-            let initialRow: UIControl = try requireView("home.recentShift.\(original.id.uuidString)", in: overview.view)
+            let initialRow = try homeRow(original.id, in: overview.view)
             let initialLabel = initialRow.accessibilityLabel
-            initialRow.sendActions(for: .touchUpInside)
+            try selectHomeRow(initialRow, in: overview.view)
             let editShift = try #require(
                 navigation.topViewController as? EditShiftViewController
             )
@@ -979,7 +976,7 @@ struct AppCoordinatorTests {
 
             let count: UIView = try requireView("home.savedShifts", in: overview.view)
             #expect(count.accessibilityValue == "1")
-            let row: UIControl = try requireView("home.recentShift.\(original.id.uuidString)", in: overview.view)
+            let row = try homeRow(original.id, in: overview.view)
             #expect(row.accessibilityLabel != initialLabel)
             let period: UILabel = try requireView("overview.receipt.perShiftPeriod", in: overview.view)
             #expect(period.text == OverviewFormatting.perShiftHeading(
@@ -1103,15 +1100,117 @@ struct AppCoordinatorTests {
         }
     }
 
+
+    @Test("Home delete cancels, preserves pending data on failure, and reloads both views after retry")
+    func homeDeleteConfirmationFailureAndRetry() async throws {
+        let job = try makeValidJob()
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        try await withOverview(job: job, in: scene) { stack, navigation, overview in
+            try await waitForHomeDeleteUI { overview.view.window != nil }
+            let storage = ShiftStorage(stack: stack)
+            let shifts = try (11...15).map { try makeShift(day: $0) }
+            for shift in shifts {
+                try storage.save(shift, forJobID: job.id)
+            }
+            let oldest = try #require(shifts.first)
+            let newest = try #require(shifts.last)
+            let replacement = shifts[3]
+            overview.reload(selectingShiftID: newest.id)
+            let tabs = try #require(navigation.tabBarController)
+            let shiftsNavigation = try #require(tabs.viewControllers?[1] as? UINavigationController)
+            let history = try #require(shiftsNavigation.topViewController as? OverviewViewController)
+            history.loadViewIfNeeded()
+            let deletedID = "overview.shift.\(newest.id.uuidString)"
+            let _: UIView = try requireView(deletedID, in: history.view)
+            let count: UIView = try requireView("home.savedShifts", in: overview.view)
+            let hero: UILabel = try requireView("overview.expectedGross.amount", in: overview.view)
+            let originalGross = hero.text
+            #expect(count.accessibilityValue == "5")
+
+            @MainActor
+            func openConfirmation() throws {
+                let row = try homeRow(newest.id, in: overview.view)
+                let action = try #require(row.accessibilityCustomActions?.first)
+                #expect(action.name == EditShiftStrings.delete)
+                try #require(action.actionHandler?(action) == true)
+                #expect(action.actionHandler?(action) == false)
+                let alert = try #require(overview.presentedViewController as? UIAlertController)
+                #expect(alert.title == EditShiftStrings.deleteConfirmationTitle)
+                #expect(alert.actions.map { $0.style } == [.cancel, .destructive])
+            }
+
+            try openConfirmation()
+            overview.resolveRecentShiftDeletion(confirmed: false)
+            try await waitForHomeDeleteUI { overview.presentedViewController == nil }
+            #expect(try storage.loadAll(forJobID: job.id) == shifts)
+            #expect(count.accessibilityValue == "5")
+            #expect(hero.text == originalGross)
+
+            let entity = try #require(try stack.viewContext.fetch(NSFetchRequest<JobEntity>(entityName: "JobEntity")).first)
+            entity.name = "Pending metadata"
+            try openConfirmation()
+            overview.resolveRecentShiftDeletion(confirmed: true)
+            try await waitForHomeDeleteUI {
+                (overview.presentedViewController as? UIAlertController)?.title == EditShiftStrings.deleteErrorTitle
+            }
+            #expect(stack.viewContext.hasChanges)
+            #expect(entity.name == "Pending metadata")
+            #expect(try storage.loadAll(forJobID: job.id) == shifts)
+            #expect(count.accessibilityValue == "5")
+            #expect(hero.text == originalGross)
+            overview.dismiss(animated: false)
+            stack.viewContext.rollback()
+            try await waitForHomeDeleteUI { overview.presentedViewController == nil }
+
+            try openConfirmation()
+            overview.resolveRecentShiftDeletion(confirmed: true)
+            overview.resolveRecentShiftDeletion(confirmed: true)
+            try await waitForHomeDeleteUI { count.accessibilityValue == "4" }
+            #expect(navigation.topViewController === overview)
+            #expect(navigation.viewControllers.count == 1)
+            #expect(tabs.selectedViewController === navigation)
+            #expect(try storage.loadAll(forJobID: job.id) == Array(shifts.dropLast()))
+            #expect(try homeRow(oldest.id, in: overview.view).accessibilityTraits.contains(.button))
+            #expect(try homeRow(replacement.id, in: overview.view).accessibilityTraits.contains(.button))
+            #expect(!history.view.subviews.flatMap(allSubviews).contains { $0.accessibilityIdentifier == deletedID })
+            let period: UILabel = try requireView("overview.receipt.perShiftPeriod", in: overview.view)
+            #expect(period.text == OverviewFormatting.perShiftHeading(
+                replacement, timeZoneIdentifier: job.timeZoneIdentifier,
+                locale: CurrencySelectionItem.applicationDisplayLocale
+            )?.date)
+        }
+    }
+
+    private func allSubviews(_ view: UIView) -> [UIView] {
+        [view] + view.subviews.flatMap(allSubviews)
+    }
+
+    private func waitForHomeDeleteUI(_ condition: @escaping @MainActor () -> Bool) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(5))
+        while !condition(), clock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        if !condition() { throw AppCoordinatorTestError.timedOut }
+    }
+
     private func withOverview(
         job: Job,
+        in scene: UIWindowScene? = nil,
         body: @MainActor (CoreDataStack, NonAnimatingNavigationController, OverviewViewController) async throws -> Void
     ) async throws {
         let storeURL = try makeTemporaryStoreURL()
         let stack = try await CoreDataStack.load(storeURL: storeURL)
         defer { removeTemporaryStoreDirectory(for: storeURL, stack: stack) }
         try JobStorage(stack: stack).save(job)
-        let window = makeWindow()
+        let window: UIWindow
+        if let scene {
+            window = UIWindow(windowScene: scene)
+            window.rootViewController = UIViewController()
+            window.makeKeyAndVisible()
+        } else {
+            window = makeWindow()
+        }
         let coordinator = AppCoordinator(
             window: window,
             resolveLaunch: {
@@ -1252,6 +1351,30 @@ struct AppCoordinatorTests {
             let label: UILabel = try requireView(identifier, in: result.view)
             #expect(label.text == text)
         }
+    }
+
+
+    private func homeRow(_ id: UUID, in root: UIView) throws -> UITableViewCell {
+        let table = try homeRecentTable(in: root)
+        let identifier = "home.recentShift.\(id.uuidString)"
+        let cells = (0..<table.numberOfRows(inSection: 0)).compactMap {
+            table.cellForRow(at: IndexPath(row: $0, section: 0))
+        }
+        return try #require(cells.first { $0.accessibilityIdentifier == identifier })
+    }
+
+    private func homeRecentTable(in root: UIView) throws -> UITableView {
+        if root.bounds.width == 0 { root.frame.size = CGSize(width: 390, height: 844) }
+        root.layoutIfNeeded()
+        let table: UITableView = try requireView("home.recentShifts", in: root)
+        table.layoutIfNeeded()
+        return table
+    }
+
+    private func selectHomeRow(_ row: UITableViewCell, in root: UIView) throws {
+        let table = try homeRecentTable(in: root)
+        let indexPath = try #require(table.indexPath(for: row))
+        table.delegate?.tableView?(table, didSelectRowAt: indexPath)
     }
 
     private func requireView<View: UIView>(_ identifier: String, in root: UIView) throws -> View {

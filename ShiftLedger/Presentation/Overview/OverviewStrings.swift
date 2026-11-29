@@ -1,6 +1,8 @@
 import Foundation
 
 enum OverviewStrings {
+    static var deleteRecentShift: String { String(localized: "home.latestShifts.delete") }
+
     static var unpaidBreakDetail: String {
         String(localized: "overview.shift.unpaidBreakDetail", table: "Localizable")
     }

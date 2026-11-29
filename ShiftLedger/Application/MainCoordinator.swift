@@ -115,6 +115,10 @@ final class MainCoordinator {
             guard let self else { return }
             self.navigate(to: .editShift(shift, from: self.overviewViewController))
         }
+        overviewViewController.onRecentShiftDeleted = { [weak self] in
+            guard let self else { return }
+            self.refreshShiftViews(from: self.overviewViewController, selecting: nil)
+        }
         overviewViewController.onCheckPaycheck = { [weak self] period in
             self?.navigate(to: .actualGrossEntry(period))
         }
@@ -318,16 +322,19 @@ final class MainCoordinator {
     }
 
     private func completeShiftMutation(from origin: OverviewViewController, selecting id: UUID?) {
-        let isHome = origin === overviewViewController
-        if isHome {
+        refreshShiftViews(from: origin, selecting: id)
+        let stack = origin === overviewViewController ? navigationController : shiftsNavigation
+        stack.popToViewController(origin, animated: true)
+    }
+
+    private func refreshShiftViews(from origin: OverviewViewController, selecting id: UUID?) {
+        if origin === overviewViewController {
             overviewViewController.reload(selectingShiftID: id)
             reloadShifts()
         } else {
             overviewViewController.reload()
             shiftsViewController.reload(selectingShiftID: id)
         }
-        let stack = isHome ? navigationController : shiftsNavigation
-        stack.popToViewController(origin, animated: true)
     }
 
     private func reloadShifts(job: Job? = nil) {

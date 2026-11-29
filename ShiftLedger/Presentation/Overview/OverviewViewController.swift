@@ -6,6 +6,7 @@ final class OverviewViewController: UIViewController {
     var usesHomeComposition = false
     var onCheckPaycheck: ((PayCalculationPeriod) -> Void)?
     var onEditShift: ((Shift) -> Void)?
+    var onRecentShiftDeleted: (() -> Void)?
 
     private let viewModel: OverviewViewModel
     private let currencyCode: String
@@ -13,6 +14,10 @@ final class OverviewViewController: UIViewController {
     private let displayLocale: Locale
     private let shiftCardMapper: OverviewShiftCardMapper
     private let displayedCurrencyValue: (Decimal, String, Locale) -> Decimal?
+    private let deleteShift: ((UUID, UUID) -> Result<Void, EditShiftDeleteFailure>)?
+    private weak var recentShiftConfirmation: UIAlertController?
+    private var pendingDeletion: (shift: Shift, index: Int)?
+    private var isResolvingDeletion = false
     private let overviewView = OverviewView(frame: .zero)
     private var historyCards: [UUID: OverviewView.ShiftCard]?
     var showsShiftHistoryOnly = false
@@ -22,13 +27,15 @@ final class OverviewViewController: UIViewController {
         currencyCode: String,
         timeZoneIdentifier: String,
         displayLocale: Locale = CurrencySelectionItem.applicationDisplayLocale,
-        displayedCurrencyValue: @escaping (Decimal, String, Locale) -> Decimal? = OverviewFormatting.displayedCurrencyValue
+        displayedCurrencyValue: @escaping (Decimal, String, Locale) -> Decimal? = OverviewFormatting.displayedCurrencyValue,
+        deleteShift: ((UUID, UUID) -> Result<Void, EditShiftDeleteFailure>)? = nil
     ) {
         self.viewModel = viewModel
         self.currencyCode = currencyCode
         self.timeZoneIdentifier = timeZoneIdentifier
         self.displayLocale = displayLocale
         self.displayedCurrencyValue = displayedCurrencyValue
+        self.deleteShift = deleteShift
         self.shiftCardMapper = OverviewShiftCardMapper(
             currencyCode: currencyCode,
             timeZoneIdentifier: timeZoneIdentifier,
@@ -148,6 +155,9 @@ final class OverviewViewController: UIViewController {
             }
             onEditShift?(shift)
         }
+        overviewView.onDeleteRecentShift = { [weak self] id in
+            self?.requestRecentShiftDeletion(id) ?? false
+        }
         overviewView.onAddShiftTapped = { [weak self] in
             self?.onAddShift?()
         }
@@ -158,6 +168,87 @@ final class OverviewViewController: UIViewController {
             self?.historyCards = nil
             self?.viewModel.load()
             self?.render()
+        }
+    }
+
+    private func recentShift(_ id: UUID) -> (shift: Shift, index: Int)? {
+        guard usesHomeComposition, case let .content(content) = viewModel.state,
+              let match = content.shiftHistoryBreakdowns.reversed().prefix(4).enumerated()
+                .first(where: { $0.element.shift.id == id })
+        else { return nil }
+        return (match.element.shift, match.offset)
+    }
+
+    private func requestRecentShiftDeletion(_ id: UUID) -> Bool {
+        guard pendingDeletion == nil, presentedViewController == nil,
+              viewIfLoaded?.window != nil, deleteShift != nil,
+              let request = recentShift(id)
+        else { return false }
+
+        let alert = UIAlertController(title: EditShiftStrings.deleteConfirmationTitle,
+                                      message: EditShiftStrings.deleteConfirmationMessage,
+                                      preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: EditShiftStrings.cancel, style: .cancel) { [weak self] _ in
+            self?.resolveRecentShiftDeletion(confirmed: false)
+        })
+        alert.addAction(UIAlertAction(title: EditShiftStrings.delete, style: .destructive) { [weak self] _ in
+            self?.resolveRecentShiftDeletion(confirmed: true)
+        })
+        pendingDeletion = request
+        recentShiftConfirmation = alert
+        present(alert, animated: true)
+        return true
+    }
+
+    func resolveRecentShiftDeletion(confirmed: Bool) {
+        guard let request = pendingDeletion, !isResolvingDeletion else { return }
+        isResolvingDeletion = true
+        afterDismissal(of: recentShiftConfirmation) { [weak self] in
+            guard let self else { return }
+            pendingDeletion = nil
+            recentShiftConfirmation = nil
+            isResolvingDeletion = false
+            let id = request.shift.id
+            let restoreFocus: () -> Void = { [weak self] in
+                self?.overviewView.focusRecentShift(id: id, previousIndex: request.index)
+            }
+            guard confirmed, viewIfLoaded?.window != nil,
+                  navigationController.map({ $0.topViewController === self }) ?? true,
+                  let current = recentShift(id), current.shift.jobID == request.shift.jobID,
+                  let deleteShift
+            else {
+                restoreFocus()
+                return
+            }
+            switch deleteShift(id, current.shift.jobID) {
+            case .success:
+                onRecentShiftDeleted?()
+                restoreFocus()
+            case .failure:
+                presentRecentShiftDeleteError(restoreFocus: restoreFocus)
+            }
+        }
+    }
+
+    private func presentRecentShiftDeleteError(restoreFocus: @escaping () -> Void) {
+        guard viewIfLoaded?.window != nil, presentedViewController == nil else { return }
+        let alert = UIAlertController(title: EditShiftStrings.deleteErrorTitle,
+                                      message: EditShiftStrings.deleteErrorMessage,
+                                      preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: EditShiftStrings.alertOK, style: .default) { [weak self, weak alert] _ in
+            self?.afterDismissal(of: alert, completion: restoreFocus)
+        })
+        present(alert, animated: true)
+    }
+
+    private func afterDismissal(of alert: UIAlertController?, completion: @escaping () -> Void) {
+        if let alert, presentedViewController === alert {
+            dismiss(animated: true, completion: completion)
+        } else if let transition = alert?.transitionCoordinator,
+                  transition.animate(alongsideTransition: nil, completion: { _ in completion() }) {
+            return
+        } else {
+            completion()
         }
     }
 

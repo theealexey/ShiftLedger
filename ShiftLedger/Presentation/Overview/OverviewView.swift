@@ -35,6 +35,7 @@ final class OverviewView: UIView, UIScrollViewDelegate {
     var onPeriodTapped: ((PayCalculationPeriod) -> Void)?
     var onShiftCardTapped: ((UUID) -> Void)?
     var onEditShiftTapped: ((UUID) -> Void)?
+    var onDeleteRecentShift: ((UUID) -> Bool)?
     var onCheckPaycheckTapped: (() -> Void)?
     var onAddShiftTapped: (() -> Void)?
     var onRetryTapped: (() -> Void)?
@@ -267,11 +268,16 @@ final class OverviewView: UIView, UIScrollViewDelegate {
     }
     private var scrollBottomConstraint: NSLayoutConstraint?
 
+    func focusRecentShift(id: UUID, previousIndex: Int) {
+        homeShifts?.focusRecentShift(id: id, previousIndex: previousIndex)
+    }
+
     func installHomeComposition() {
         guard homeShifts == nil else { return }
         let section = HomeShiftsView()
         section.onShowSavedShifts = { [weak self] in self?.onShowSavedShifts?() }
         section.onEditShift = { [weak self] in self?.onEditShiftTapped?($0) }
+        section.onDeleteShift = { [weak self] id in self?.onDeleteRecentShift?(id) ?? false }
         homeShifts = section
 
         calculationTitle.text = String(localized: "home.calculation")

@@ -8,6 +8,13 @@
         "ru" : { "stringUnit" : { "state" : "translated", "value" : "Сохранённые смены" } }
       }
     },
+    "home.latestShifts.delete" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Delete" } },
+        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Удалить" } }
+      }
+    },
     "home.latestShifts" : {
       "extractionState" : "manual",
       "localizations" : {

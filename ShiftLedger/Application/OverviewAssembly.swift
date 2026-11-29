@@ -17,7 +17,10 @@ enum OverviewAssembly {
         return OverviewViewController(
             viewModel: viewModel,
             currencyCode: job.currencyCode,
-            timeZoneIdentifier: job.timeZoneIdentifier
+            timeZoneIdentifier: job.timeZoneIdentifier,
+            deleteShift: { shiftID, jobID in
+                EditShiftAssembly.delete(shiftID, jobID: jobID, using: shiftStorage)
+            }
         )
     }
 }

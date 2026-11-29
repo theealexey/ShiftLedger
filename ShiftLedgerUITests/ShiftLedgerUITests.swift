@@ -173,7 +173,7 @@ final class ShiftLedgerUITests: XCTestCase {
         en.launch()
         try addShift(start: ShiftTime(hour: 8, minute: 0, meridiem: "AM"),
                      end: ShiftTime(hour: 11, minute: 0, meridiem: "AM"), in: en)
-        let recent = en.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "home.recentShift.")).firstMatch
+        let recent = en.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@", "home.recentShift.")).firstMatch
         XCTAssertTrue(recent.waitForExistence(timeout: 10))
         let identifier = recent.identifier
         recent.tap()
@@ -190,7 +190,7 @@ final class ShiftLedgerUITests: XCTestCase {
         en.terminate()
 
         let ru = launchRussianTabs(size: "L")
-        let ruRecent = ru.buttons[identifier]
+        let ruRecent = ru.cells[identifier]
         XCTAssertTrue(ruRecent.waitForExistence(timeout: 10))
         ruRecent.tap()
         XCTAssertTrue(ru.scrollViews["editShift.screen"].waitForExistence(timeout: 5))
@@ -247,7 +247,7 @@ final class ShiftLedgerUITests: XCTestCase {
         let endValue = try XCTUnwrap(end.value as? String)
         attachScreenshot(named: "SL558-ru-break-add", from: app)
         app.navigationBars.buttons["Сохранить"].tap()
-        let recent = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "home.recentShift.")).firstMatch
+        let recent = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@", "home.recentShift.")).firstMatch
         XCTAssertTrue(recent.waitForExistence(timeout: 10))
         recent.tap()
         XCTAssertTrue(app.scrollViews["editShift.screen"].waitForExistence(timeout: 5))
@@ -409,14 +409,14 @@ final class ShiftLedgerUITests: XCTestCase {
         en.launch()
         try addShift(start: ShiftTime(hour: 8, minute: 0, meridiem: "AM"),
                      end: ShiftTime(hour: 11, minute: 0, meridiem: "AM"), in: en)
-        let recent = en.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "home.recentShift.")).firstMatch
+        let recent = en.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@", "home.recentShift.")).firstMatch
         XCTAssertTrue(recent.waitForExistence(timeout: 10))
         let identifier = recent.identifier
         en.terminate()
         let app = launchRussianTabs(size: "AccessibilityXXXL")
-        let shift = app.buttons[identifier]
+        let shift = app.cells[identifier]
         XCTAssertTrue(shift.waitForExistence(timeout: 10))
-        let visible = try scrollToHittable(requerying: { app.buttons[identifier] }, in: app,
+        let visible = try scrollToHittable(requerying: { app.cells[identifier] }, in: app,
                                            direction: .towardBottom, message: "Recent shift must be reachable")
         visible.tap()
         let scroll = app.scrollViews["editShift.screen"]
@@ -441,7 +441,7 @@ final class ShiftLedgerUITests: XCTestCase {
         seed.launch()
         try addShift(start: ShiftTime(hour: 8, minute: 0, meridiem: "AM"),
                      end: ShiftTime(hour: 11, minute: 0, meridiem: "AM"), in: seed)
-        let recent = seed.buttons.matching(
+        let recent = seed.cells.matching(
             NSPredicate(format: "identifier BEGINSWITH %@", "home.recentShift.")
         ).firstMatch
         XCTAssertTrue(recent.waitForExistence(timeout: 10))
@@ -470,7 +470,7 @@ final class ShiftLedgerUITests: XCTestCase {
             ]
             app.launch()
             let shift = try scrollToHittable(
-                requerying: { app.buttons[identifier] },
+                requerying: { app.cells[identifier] },
                 in: app,
                 direction: .towardBottom,
                 message: "Seeded Shift must be reachable"
@@ -507,7 +507,7 @@ final class ShiftLedgerUITests: XCTestCase {
             XCTAssertTrue(confirm.isHittable)
             cancel.tap()
             XCTAssertTrue(app.scrollViews["editShift.screen"].exists)
-            XCTAssertTrue(app.buttons[identifier].exists == false)
+            XCTAssertFalse(app.cells[identifier].exists)
             app.terminate()
         }
     }
@@ -528,7 +528,7 @@ final class ShiftLedgerUITests: XCTestCase {
                 in: seed
             )
         }
-        XCTAssertEqual(seed.buttons.matching(
+        XCTAssertEqual(seed.cells.matching(
             NSPredicate(format: "identifier BEGINSWITH %@", "home.recentShift.")
         ).count, 3)
         seed.terminate()
@@ -594,7 +594,7 @@ final class ShiftLedgerUITests: XCTestCase {
         seed.launch()
         try addShift(start: ShiftTime(hour: 8, minute: 0, meridiem: "AM"),
                      end: ShiftTime(hour: 11, minute: 0, meridiem: "AM"), in: seed)
-        let recent = seed.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "home.recentShift.")).firstMatch
+        let recent = seed.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@", "home.recentShift.")).firstMatch
         XCTAssertTrue(recent.waitForExistence(timeout: 10))
         let identifier = recent.identifier
         seed.terminate()
@@ -611,7 +611,7 @@ final class ShiftLedgerUITests: XCTestCase {
                 "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategory\(size)"
             ]
             app.launch()
-            let entry = form == "addShift" ? app.buttons["overview.addShift"] : app.buttons[identifier]
+            let entry = form == "addShift" ? app.buttons["overview.addShift"] : app.cells[identifier]
             try scrollToHittable(entry, in: app, direction: .towardBottom, message: "Open \(form)").tap()
 
             let scroll = app.scrollViews["\(form).screen"]
@@ -684,7 +684,7 @@ final class ShiftLedgerUITests: XCTestCase {
         try addShift(start: ShiftTime(hour: 8, minute: 0, meridiem: "AM"),
                      end: ShiftTime(hour: 11, minute: 0, meridiem: "AM"), in: app)
         XCTAssertEqual(shortcut.value as? String, "1")
-        let recent = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "home.recentShift.")).firstMatch
+        let recent = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@", "home.recentShift.")).firstMatch
         XCTAssertTrue(recent.waitForExistence(timeout: 5))
         let id = recent.identifier.replacingOccurrences(of: "home.recentShift.", with: "")
         attachScreenshot(named: "SL547-en-populated", from: app)
@@ -700,7 +700,7 @@ final class ShiftLedgerUITests: XCTestCase {
             let ru = launchRussianTabs(size: size)
             let scroll = ru.scrollViews["overview.pageScroll"]
             let tabBar = ru.tabBars.firstMatch
-            XCTAssertTrue(ru.buttons["home.recentShift.\(id)"].waitForExistence(timeout: 10))
+            XCTAssertTrue(ru.cells["home.recentShift.\(id)"].waitForExistence(timeout: 10))
             attachScreenshot(named: "SL547-ru-\(size)-home", from: ru)
             let add = ru.buttons["overview.addShift"]
             let check = ru.buttons["overview.checkPaycheck"]
@@ -794,7 +794,7 @@ final class ShiftLedgerUITests: XCTestCase {
 
         let selectedShiftIdentifier = try firstShiftCardIdentifier(in: relaunchedApp)
         try verifyPaycheckResult(in: relaunchedApp)
-        XCTAssertTrue(relaunchedApp.buttons[homeCardID(for: selectedShiftIdentifier)].exists)
+        XCTAssertTrue(relaunchedApp.cells[homeCardID(for: selectedShiftIdentifier)].exists)
         try openFullShiftHistory(in: relaunchedApp)
 
         let editedCardIdentifier = try editOneShift(
@@ -870,11 +870,8 @@ final class ShiftLedgerUITests: XCTestCase {
             in: relaunchedApp
         )
 
-        try assertButtonDoesNotExist(
-            identifier: homeCardID(for: deletedIdentifier),
-            in: relaunchedApp,
-            message: "Confirmed Delete must remove the exact Shift card"
-        )
+        XCTAssertFalse(relaunchedApp.cells[homeCardID(for: deletedIdentifier)].exists,
+                       "Confirmed Delete must remove the exact Shift card")
 
         attachScreenshot(
             named: "07-overview-after-delete",
@@ -894,11 +891,8 @@ final class ShiftLedgerUITests: XCTestCase {
             in: finalRelaunch
         )
 
-        try assertButtonDoesNotExist(
-            identifier: homeCardID(for: deletedIdentifier),
-            in: finalRelaunch,
-            message: "Deleted Shift must not return after relaunch"
-        )
+        XCTAssertFalse(finalRelaunch.cells[homeCardID(for: deletedIdentifier)].exists,
+                       "Deleted Shift must not return after relaunch")
 
         attachScreenshot(
             named: "08-overview-after-delete-relaunch",
@@ -943,7 +937,7 @@ final class ShiftLedgerUITests: XCTestCase {
         let newIdentities = identities.subtracting([olderID])
         XCTAssertEqual(newIdentities.count, 1)
         let newerID = try XCTUnwrap(newIdentities.first)
-        XCTAssertTrue(app.buttons[homeCardID(for: newerID)].exists)
+        XCTAssertTrue(app.cells[homeCardID(for: newerID)].exists)
         XCTAssertNotEqual(period.label, olderPeriod)
         XCTAssertFalse(app.scrollViews["overview.period.rail"].isHittable)
         _ = try scrollToHittable(
@@ -1112,7 +1106,8 @@ final class ShiftLedgerUITests: XCTestCase {
         app.launch()
         _ = try scrollToHittable(
             requerying: { app.staticTexts["overview.period.label"] }, in: app,
-            direction: .towardTop, message: "Russian XXL receipt heading must be reachable"
+            direction: .towardBottom, scrollView: app.scrollViews["overview.pageScroll"],
+            message: "Russian XXL receipt heading must be reachable"
         )
         attachScreenshot(named: "SL511-final-russian-xxl-top", from: app)
         try openFullShiftHistory(in: app)
@@ -1404,7 +1399,7 @@ final class ShiftLedgerUITests: XCTestCase {
             in: app
         )
         let newestCard = try scrollToHittable(
-            requerying: { app.buttons[homeCardID(for: newerID)] },
+            requerying: { app.cells[homeCardID(for: newerID)] },
             in: app,
             direction: .towardBottom,
             message: "Newest persisted Shift must remain reachable after relaunch"
@@ -1471,6 +1466,7 @@ final class ShiftLedgerUITests: XCTestCase {
             ),
             message: "Selected card accessibility summary must retain its exact contribution; observed \(selectedCard.label)"
         )
+        selectHome(in: app)
         try assertGlobalHistory(
             month: newerMonth,
             amount: "1.00",
@@ -2445,7 +2441,7 @@ final class ShiftLedgerUITests: XCTestCase {
 
     @MainActor
     private func homeRecentCards(in app: XCUIApplication) -> [XCUIElement] {
-        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "home.recentShift."))
+        app.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@", "home.recentShift."))
             .allElementsBoundByIndex
     }
 

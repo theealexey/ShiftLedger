@@ -140,16 +140,16 @@ struct MainCoordinatorTests {
         let view = try #require(harness.overview.view)
         let shortcut: UIButton = try requireView("home.savedShifts", in: view)
         #expect(shortcut.accessibilityValue == count.formatted())
-        func recentIDs(in view: UIView) -> [String] {
-            if let id = view.accessibilityIdentifier, id.hasPrefix("home.recentShift.") { return [id] }
-            return view.subviews.flatMap { recentIDs(in: $0) }
+        let table = try homeRecentTable(in: view)
+        let ids = (0..<table.numberOfRows(inSection: 0)).compactMap {
+            table.cellForRow(at: IndexPath(row: $0, section: 0))?.accessibilityIdentifier
         }
-        #expect(recentIDs(in: view) == shifts.reversed().prefix(4).map { "home.recentShift.\($0.id.uuidString)" })
+        #expect(ids == shifts.reversed().prefix(4).map { "home.recentShift.\($0.id.uuidString)" })
         let check: UIButton = try requireView("overview.checkPaycheck", in: view)
         #expect(check.isEnabled == (count > 0))
         if let latest = shifts.last {
-            let card: UIButton = try requireView("home.recentShift.\(latest.id.uuidString)", in: view)
-            card.sendActions(for: .touchUpInside)
+            let card = try homeRow(latest.id, in: view)
+            try selectHomeRow(card, in: view)
             #expect(harness.metrics.editedShifts.last?.id == latest.id)
             let edit = try #require(harness.navigationController.topViewController as? EditShiftViewController)
             harness.metrics.overviewShifts.removeAll { $0.id == latest.id }
@@ -166,6 +166,39 @@ struct MainCoordinatorTests {
         }
     }
 
+
+    @Test("Home cells provide native Delete with full swipe disabled and clear their previous action on reuse")
+    func homeRecentNativeDeleteConfigurationAndReuse() throws {
+        let harness = try makeHarness(cycle: .perShift)
+        let shift = try makeShift()
+        harness.metrics.overviewShifts = [shift]
+        harness.coordinator.start()
+        let view = try #require(harness.overview.view)
+        let table = try homeRecentTable(in: view)
+        let indexPath = IndexPath(row: 0, section: 0)
+        let configuration = try #require(table.delegate?.tableView?(
+            table, trailingSwipeActionsConfigurationForRowAt: indexPath
+        ))
+        #expect(!configuration.performsFirstActionWithFullSwipe)
+        #expect(configuration.actions.count == 1)
+        let nativeAction = try #require(configuration.actions.first)
+        #expect(nativeAction.style == .destructive)
+        #expect(nativeAction.title == OverviewStrings.deleteRecentShift)
+        #expect(nativeAction.image != nil)
+        #expect(!table.isScrollEnabled)
+
+        let cell = try homeRow(shift.id, in: view)
+        let accessibilityAction = try #require(cell.accessibilityCustomActions?.first)
+        #expect(accessibilityAction.name == EditShiftStrings.delete)
+        let summary: UIView = try requireView("home.savedShifts", in: view)
+        #expect(summary.accessibilityCustomActions?.isEmpty ?? true)
+
+        cell.prepareForReuse()
+        #expect(cell.accessibilityCustomActions == nil)
+        #expect(cell.accessibilityIdentifier == nil)
+        #expect(accessibilityAction.actionHandler?(accessibilityAction) == false)
+    }
+
     @Test("Home recent card shows full localized overnight endpoints", arguments: ["en_US", "ru_RU"])
     func homeOvernightFormatting(_ locale: String) throws {
         let harness = try makeHarness(cycle: .perShift, displayLocale: Locale(identifier: locale))
@@ -177,7 +210,7 @@ struct MainCoordinatorTests {
                               end: start.addingTimeInterval(8 * 3_600))
         harness.metrics.overviewShifts = [shift]
         harness.coordinator.start()
-        let row: UIButton = try requireView("home.recentShift.\(shift.id.uuidString)", in: harness.overview.view)
+        let row = try homeRow(shift.id, in: harness.overview.view)
         func renderedLabels(in view: UIView) -> [String] {
             if let text = (view as? UILabel)?.text { return [text] }
             return view.subviews.flatMap { renderedLabels(in: $0) }
@@ -203,7 +236,6 @@ struct MainCoordinatorTests {
         let home = harness.overview
         let root = try #require(home.view)
         root.frame = CGRect(x: 0, y: 0, width: width, height: 844)
-        let row: UIButton = try requireView("home.recentShift.\(shift.id.uuidString)", in: root)
         func labels(in view: UIView) -> [UILabel] {
             if let label = view as? UILabel, label.text?.isEmpty == false { return [label] }
             return view.subviews.flatMap { labels(in: $0) }
@@ -211,6 +243,7 @@ struct MainCoordinatorTests {
         for size in [UIContentSizeCategory.large, .accessibilityExtraExtraExtraLarge, .large] {
             home.traitOverrides.preferredContentSizeCategory = size
             for _ in 0..<3 { root.setNeedsLayout(); root.layoutIfNeeded() }
+            let row = try homeRow(shift.id, in: root)
             let content = labels(in: row)
             let frames = content.map { $0.convert($0.bounds, to: row) }
             #expect(row.bounds.height >= 44)
@@ -241,10 +274,7 @@ struct MainCoordinatorTests {
         #expect(harness.metrics.overviewLoadCount == 2)
         #expect(harness.navigationController.topViewController === harness.overview)
         #expect(harness.navigationController.viewControllers.count == 1)
-        let card: UIButton = try requireView(
-            "home.recentShift.\(callbackShift.id.uuidString)",
-            in: harness.overview.view
-        )
+        let card = try homeRow(callbackShift.id, in: harness.overview.view)
         #expect(card.accessibilityTraits.contains(.button))
         let period = try harness.job.payCalculationPeriod(for: callbackShift)
         #expect(harness.overview.paycheckPeriodHeading(for: period) != nil)
@@ -564,6 +594,7 @@ struct MainCoordinatorTests {
         #expect(harness.navigationController.viewControllers.count == 1)
         #expect(harness.navigationController.viewControllers.first === originalOverview)
         #expect(harness.metrics.overviewLoadCount == 3)
+        originalOverview.view.layoutIfNeeded()
         #expect(findView(
             "home.recentShift.\(deletedShift.id.uuidString)",
             in: originalOverview.view
@@ -867,6 +898,30 @@ struct MainCoordinatorTests {
             workTypes: job.workTypes + [exams],
             createdAt: job.createdAt
         )
+    }
+
+
+    private func homeRow(_ id: UUID, in root: UIView) throws -> UITableViewCell {
+        let table = try homeRecentTable(in: root)
+        let identifier = "home.recentShift.\(id.uuidString)"
+        let cells = (0..<table.numberOfRows(inSection: 0)).compactMap {
+            table.cellForRow(at: IndexPath(row: $0, section: 0))
+        }
+        return try #require(cells.first { $0.accessibilityIdentifier == identifier })
+    }
+
+    private func homeRecentTable(in root: UIView) throws -> UITableView {
+        if root.bounds.width == 0 { root.frame.size = CGSize(width: 390, height: 844) }
+        root.layoutIfNeeded()
+        let table: UITableView = try requireView("home.recentShifts", in: root)
+        table.layoutIfNeeded()
+        return table
+    }
+
+    private func selectHomeRow(_ row: UITableViewCell, in root: UIView) throws {
+        let table = try homeRecentTable(in: root)
+        let indexPath = try #require(table.indexPath(for: row))
+        table.delegate?.tableView?(table, didSelectRowAt: indexPath)
     }
 
     private func requireView<View: UIView>(
