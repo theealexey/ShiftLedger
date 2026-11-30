@@ -323,17 +323,27 @@ final class ShiftLedgerUITests: XCTestCase {
     }
 
     @MainActor
-    func testSL566ExpandedWorkTypeAndExactContribution() throws {
+    func testSL571RoundedMonetaryPresentationAcrossScreens() throws {
         let name = "Production equipment inspection and preventive maintenance"
         let exact = "1.00412345678901234567890123456789"
         let app = makeApplication(resetStore: true)
         app.launch()
-        try completeFixedPerShiftOnboarding(in: app, name: name, pay: exact)
+        try completeFixedPerShiftOnboarding(in: app, name: name, pay: exact, captureEditableRate: true)
         try addShift(start: ShiftTime(hour: 8, minute: 0, meridiem: "AM"),
                      end: ShiftTime(hour: 9, minute: 0, meridiem: "AM"), in: app)
         try addShift(start: ShiftTime(hour: 10, minute: 0, meridiem: "AM"),
                      end: ShiftTime(hour: 11, minute: 0, meridiem: "AM"), in: app)
 
+        attachScreenshot(named: "SL571-en-L-home", from: app)
+        try verifyPaycheckResult(in: app)
+        app.tabBars.buttons["Settings"].tap()
+        let rateHistory = try scrollToHittable(
+            requerying: { app.buttons["settings.rates"] }, in: app, direction: .towardBottom,
+            message: "Pay rate history must be reachable"
+        )
+        rateHistory.tap()
+        _ = try requireElement(app.otherElements["payRateHistory.screen"], message: "Pay rate history must open")
+        attachScreenshot(named: "SL571-en-L-pay-rate-history", from: app)
         app.tabBars.buttons["Shifts"].tap()
         let cards = app.buttons.matching(
             NSPredicate(format: "identifier MATCHES %@", "overview[.]shift[.][0-9A-Fa-f-]{36}")
@@ -344,13 +354,14 @@ final class ShiftLedgerUITests: XCTestCase {
         let olderID = older.identifier
         XCTAssertEqual(newest.value as? String, "Collapsed")
         XCTAssertFalse(newest.label.contains(name))
-        attachScreenshot(named: "SL566-en-L-collapsed", from: app)
+        attachScreenshot(named: "SL571-en-L-shifts", from: app)
         newest.tap()
         XCTAssertTrue(app.buttons[newestID + ".edit"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.buttons[newestID].value as? String, "Expanded")
         XCTAssertTrue(app.buttons[newestID].label.contains("Work type: " + name))
-        XCTAssertTrue(app.buttons[newestID].label.contains("Exact contribution: €" + exact))
-        attachScreenshot(named: "SL566-en-L-fixed-exact", from: app)
+        XCTAssertTrue(app.buttons[newestID].label.contains("Expected: Approximately €1"))
+        XCTAssertFalse(app.buttons[newestID].label.contains(exact))
+        attachScreenshot(named: "SL571-en-L-expanded", from: app)
 
         try scrollToHittable(requerying: { app.buttons[olderID] }, in: app, direction: .towardBottom,
                              message: "Older Shift must be reachable").tap()
@@ -363,6 +374,7 @@ final class ShiftLedgerUITests: XCTestCase {
         russian.launchArguments = ["-AppleLanguages", "(ru)", "-AppleLocale", "ru_RU",
                                    "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         russian.launch()
+        attachScreenshot(named: "SL571-ru-AXXXL-home", from: russian)
         russian.tabBars.buttons["Смены"].tap()
         let shifted = try scrollToHittable(requerying: { russian.buttons[newestID] }, in: russian,
                                            direction: .towardBottom, message: "Same persisted Shift in RU")
@@ -371,16 +383,17 @@ final class ShiftLedgerUITests: XCTestCase {
         XCTAssertEqual(expanded.value as? String, "Развернута")
         XCTAssertTrue(expanded.label.contains("Вид работы: " + name))
         let localizedExact = exact.replacingOccurrences(of: ".", with: ",")
-        XCTAssertTrue(expanded.label.contains(localizedExact + "\u{00A0}€"))
-        attachScreenshot(named: "SL566-ru-AXXXL-work-type", from: russian)
+        XCTAssertTrue(normalizedWhitespace(expanded.label).contains("Приблизительно 1 €"))
+        XCTAssertFalse(expanded.label.contains(localizedExact))
+        attachScreenshot(named: "SL571-ru-AXXXL-expanded", from: russian)
         let edit = try scrollToHittable(requerying: { russian.buttons[newestID + ".edit"] }, in: russian,
                                        direction: .towardBottom, message: "Edit below the expanded fields")
         XCTAssertTrue(edit.isHittable)
-        attachScreenshot(named: "SL566-ru-AXXXL-exact-edit", from: russian)
+        attachScreenshot(named: "SL571-ru-AXXXL-expanded-edit", from: russian)
     }
 
     @MainActor
-    func testSL566PersistedMinuteShowsExactHourlyContribution() throws {
+    func testSL566PersistedMinuteShowsRoundedHourlyContribution() throws {
         let seed = makeApplication(resetStore: true)
         seed.launchArguments.append("-ui-testing-seed-job")
         seed.launch()
@@ -397,8 +410,8 @@ final class ShiftLedgerUITests: XCTestCase {
         row.tap()
         XCTAssertTrue(russian.buttons[identifier + ".edit"].waitForExistence(timeout: 5))
         XCTAssertTrue(row.label.contains("Вид работы: Вид работы без названия"))
-        XCTAssertTrue(row.label.contains("1,6666666666666666666666666666666666666\u{00A0}SEK"))
-        XCTAssertTrue(row.label.contains("100,00\u{00A0}SEK"))
+        XCTAssertTrue(row.label.contains("Приблизительно 1,67\u{00A0}SEK"))
+        XCTAssertTrue(row.label.contains("100\u{00A0}SEK"))
         attachScreenshot(named: "SL566-ru-L-hourly-exact", from: russian)
     }
 
@@ -748,7 +761,7 @@ final class ShiftLedgerUITests: XCTestCase {
 
         try assertShiftCount(
             1,
-            expectedHeroAmount: "1.00",
+            expectedHeroAmount: "1",
             in: app
         )
 
@@ -866,7 +879,7 @@ final class ShiftLedgerUITests: XCTestCase {
         selectHome(in: relaunchedApp)
         try assertShiftCount(
             1,
-            expectedHeroAmount: "1.00",
+            expectedHeroAmount: "1",
             in: relaunchedApp
         )
 
@@ -887,7 +900,7 @@ final class ShiftLedgerUITests: XCTestCase {
 
         try assertShiftCount(
             1,
-            expectedHeroAmount: "1.00",
+            expectedHeroAmount: "1",
             in: finalRelaunch
         )
 
@@ -928,9 +941,9 @@ final class ShiftLedgerUITests: XCTestCase {
             start: ShiftTime(hour: 10, minute: 0, meridiem: "AM"),
             end: ShiftTime(hour: 11, minute: 0, meridiem: "AM"), in: app
         )
-        try assertShiftCount(2, expectedHeroAmount: "1.00", in: app)
+        try assertShiftCount(2, expectedHeroAmount: "1", in: app)
         XCTAssertEqual(normalizedWhitespace(app.staticTexts["overview.expectedGross.amount"].label),
-                       "Expected gross · EUR, 1.00")
+                       "Expected gross · EUR, Approximately 1")
         let identities = Set(homeRecentCards(in: app).map { ledgerCardID(for: $0.identifier) })
         XCTAssertEqual(identities.count, 2)
         XCTAssertTrue(identities.contains(olderID))
@@ -958,7 +971,7 @@ final class ShiftLedgerUITests: XCTestCase {
         )
         XCTAssertEqual(XCTWaiter().wait(for: [selectedPeriod], timeout: 5), .completed)
         XCTAssertEqual(normalizedWhitespace(app.staticTexts["overview.expectedGross.amount"].label),
-                       "Expected gross · EUR, 1.00")
+                       "Expected gross · EUR, Approximately 1")
         let check = try scrollToHittable(
             requerying: { app.buttons["overview.checkPaycheck"] },
             in: app, direction: .towardTop, message: "Check Paycheck must be reachable after selecting an older Shift"
@@ -978,8 +991,8 @@ final class ShiftLedgerUITests: XCTestCase {
             predicate: NSPredicate(format: "value == %@", "Expanded"), object: app.buttons[olderID]
         )
         XCTAssertEqual(XCTWaiter().wait(for: [expanded], timeout: 5), .completed)
-        XCTAssertTrue(app.buttons[olderID].label.contains("Rate: €1.004 / shift"))
-        XCTAssertTrue(app.buttons[olderID].label.contains("Exact contribution: €1.004"))
+        XCTAssertTrue(app.buttons[olderID].label.contains("Rate: Approximately €1 / shift"))
+        XCTAssertTrue(app.buttons[olderID].label.contains("Expected: Approximately €1"))
         XCTAssertEqual(app.buttons[olderID].label.components(separatedBy: "Paid time:").count, 2)
         XCTAssertEqual(Set(shiftCards(in: app).map(\.identifier)), identities)
         attachScreenshot(named: "SL511-receipt-per-shift-historical-expanded", from: app)
@@ -1025,7 +1038,7 @@ final class ShiftLedgerUITests: XCTestCase {
             "UICTContentSizeCategoryAccessibilityXXL"
         ]
         app.launch()
-        try assertShiftCount(1, expectedHeroAmount: "1.00", in: app)
+        try assertShiftCount(1, expectedHeroAmount: "1", in: app)
         _ = try scrollToHittable(
             requerying: { app.staticTexts["overview.period.label"] },
             in: app, direction: .towardBottom,
@@ -1054,8 +1067,8 @@ final class ShiftLedgerUITests: XCTestCase {
             in: app, direction: .towardBottom,
             message: "Expanded accessibility receipt record must stay reachable"
         )
-        XCTAssertTrue(app.buttons[persistedID].label.contains("Rate: €1.004 / shift"))
-        XCTAssertTrue(app.buttons[persistedID].label.contains("Exact contribution: €1.004"))
+        XCTAssertTrue(app.buttons[persistedID].label.contains("Rate: Approximately €1 / shift"))
+        XCTAssertTrue(app.buttons[persistedID].label.contains("Expected: Approximately €1"))
         XCTAssertEqual(app.buttons[persistedID].label.components(separatedBy: "Paid time:").count, 2)
         attachScreenshot(named: "SL511-receipt-accessibility-xxl-history", from: app)
         XCTAssertEqual(shiftCards(in: app).map(\.identifier), [persistedID])
@@ -1096,7 +1109,7 @@ final class ShiftLedgerUITests: XCTestCase {
         let expandedRussian = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "value == %@", "Развернута"), object: app.buttons[persistedID])
         XCTAssertEqual(XCTWaiter().wait(for: [expandedRussian], timeout: 5), .completed)
-        XCTAssertTrue(normalizedWhitespace(app.buttons[persistedID].label).contains("Точный вклад: 1,004 €"))
+        XCTAssertTrue(normalizedWhitespace(app.buttons[persistedID].label).contains("Приблизительно 1 €"))
         attachScreenshot(named: "SL511-refinement-russian-expanded", from: app)
 
         app.terminate()
@@ -1122,7 +1135,7 @@ final class ShiftLedgerUITests: XCTestCase {
         let russianAccessibilityExpanded = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "value == %@", "Развернута"), object: app.buttons[persistedID])
         XCTAssertEqual(XCTWaiter().wait(for: [russianAccessibilityExpanded], timeout: 5), .completed)
-        XCTAssertTrue(normalizedWhitespace(app.buttons[persistedID].label).contains("Точный вклад: 1,004 €"))
+        XCTAssertTrue(normalizedWhitespace(app.buttons[persistedID].label).contains("Приблизительно 1 €"))
         attachScreenshot(named: "SL511-final-russian-xxl-details", from: app)
         selectHome(in: app)
         _ = try scrollToHittable(
@@ -1168,7 +1181,7 @@ final class ShiftLedgerUITests: XCTestCase {
             if shouldExpand {
                 let startHour = 10 - index
                 XCTAssertTrue(current.label.contains("\(startHour):00"))
-                XCTAssertTrue(current.label.contains("Exact contribution: €1.004"))
+                XCTAssertTrue(current.label.contains("Expected: Approximately €1"))
                 XCTAssertTrue(app.buttons[id + ".edit"].exists)
                 attachScreenshot(named: "SL556-expanded-card-\(index + 1)", from: app)
             }
@@ -1181,9 +1194,9 @@ final class ShiftLedgerUITests: XCTestCase {
         app.launch()
         defer { app.terminate() }
         try completeFixedPerShiftOnboarding(in: app)
-        try assertShiftCount(0, expectedHeroAmount: "0.00", in: app)
+        try assertShiftCount(0, expectedHeroAmount: "0", in: app)
         XCTAssertEqual(normalizedWhitespace(app.staticTexts["overview.expectedGross.amount"].label),
-                       "Expected gross · EUR, 0.00")
+                       "Expected gross · EUR, 0")
         attachScreenshot(named: "SL511-final-empty-scheduled-receipt", from: app)
 
         var identifiersByStartTime: [String] = []
@@ -1214,14 +1227,14 @@ final class ShiftLedgerUITests: XCTestCase {
             app.staticTexts["overview.expectedGross.amount"],
             message: "Twelve one-euro-and-fraction Shifts must have a period Expected Gross"
         )
-        XCTAssertEqual(normalizedWhitespace(hero.label), "Expected gross · EUR, 12.05")
+        XCTAssertEqual(normalizedWhitespace(hero.label), "Expected gross · EUR, Approximately 12.05")
         let precision = try requireElement(
             app.staticTexts["overview.receipt.precision"],
             message: "Receipt must explain the exact period amount behind rounded Shift lines"
         )
-        XCTAssertEqual(precision.label, "Amounts rounded for display")
-        XCTAssertEqual(normalizedWhitespace(app.otherElements["overview.receipt.precision.exactField"].label), "Exact total, €12.048")
-        XCTAssertEqual(normalizedWhitespace(app.otherElements["overview.receipt.precision.displayedField"].label), "Displayed, €12.05")
+        XCTAssertEqual(precision.label, "Amounts are rounded for display. Calculations use unrounded values.")
+        XCTAssertFalse(app.otherElements["overview.receipt.precision.exactField"].exists)
+        XCTAssertFalse(app.otherElements["overview.receipt.precision.displayedField"].exists)
         let pageScroll = try requireElement(app.scrollViews["overview.pageScroll"],
                                             message: "Home page must be scrollable")
         _ = try scrollToHittable(
@@ -1231,17 +1244,13 @@ final class ShiftLedgerUITests: XCTestCase {
             scrollView: pageScroll,
             message: "Receipt period selection must be reachable"
         )
-        for identifier in ["overview.receipt.precision.exactField",
-                           "overview.receipt.precision.displayedField",
-                           "overview.receipt.precision"] {
-            _ = try scrollToHittable(
-                requerying: { app.descendants(matching: .any)[identifier] },
-                in: app,
-                direction: .towardBottom,
-                scrollView: pageScroll,
-                message: "Receipt field \(identifier) must be reachable"
-            )
-        }
+        _ = try scrollToHittable(
+            requerying: { app.staticTexts["overview.receipt.precision"] },
+            in: app,
+            direction: .towardBottom,
+            scrollView: pageScroll,
+            message: "The calculation precision note must be reachable"
+        )
         attachScreenshot(named: "SL511-receipt-12-shifts-precision", from: app)
 
         try openFullShiftHistory(in: app)
@@ -1323,7 +1332,7 @@ final class ShiftLedgerUITests: XCTestCase {
         accessibilityApp.launch()
         defer { accessibilityApp.terminate() }
         try assertShiftCount(12, expectedHeroAmount: "12.05", in: accessibilityApp)
-        XCTAssertEqual(normalizedWhitespace(accessibilityApp.staticTexts["overview.expectedGross.amount"].label), "Expected gross · EUR, 12.05")
+        XCTAssertEqual(normalizedWhitespace(accessibilityApp.staticTexts["overview.expectedGross.amount"].label), "Expected gross · EUR, Approximately 12.05")
         try openFullShiftHistory(in: accessibilityApp)
         XCTAssertEqual(Set(shiftCards(in: accessibilityApp).map(\.identifier)), Set(identifiers))
         selectHome(in: accessibilityApp)
@@ -1338,8 +1347,8 @@ final class ShiftLedgerUITests: XCTestCase {
             in: accessibilityApp, direction: .towardBottom,
             message: "Precision fields and rounding note must remain reachable at Accessibility XXL"
         )
-        XCTAssertEqual(normalizedWhitespace(accessibilityApp.otherElements["overview.receipt.precision.exactField"].label), "Exact total, €12.048")
-        XCTAssertEqual(normalizedWhitespace(accessibilityApp.otherElements["overview.receipt.precision.displayedField"].label), "Displayed, €12.05")
+        XCTAssertFalse(accessibilityApp.otherElements["overview.receipt.precision.exactField"].exists)
+        XCTAssertFalse(accessibilityApp.otherElements["overview.receipt.precision.displayedField"].exists)
         attachScreenshot(named: "SL511-refinement-12-xxl-precision", from: accessibilityApp)
     }
 
@@ -1355,18 +1364,8 @@ final class ShiftLedgerUITests: XCTestCase {
         // Job setup stores the application's autoupdating current time zone.
         // Match it so the selected local dates stay inside their intended months.
         calendar.timeZone = .autoupdatingCurrent
-        let currencyFormatter = NumberFormatter()
-        currencyFormatter.locale = Locale(identifier: "en_US")
-        currencyFormatter.numberStyle = .currency
-        currencyFormatter.currencyCode = "EUR"
-        currencyFormatter.minimumFractionDigits = 2
-        currencyFormatter.maximumFractionDigits = 2
-        let expectedCardContribution = try XCTUnwrap(
-            currencyFormatter.string(from: NSDecimalNumber(decimal: 1.004))
-        )
-        let expectedEmptyPaycheckAmount = try XCTUnwrap(
-            currencyFormatter.string(from: NSDecimalNumber(decimal: .zero))
-        )
+        let expectedCardContribution = "Approximately €1"
+        let expectedEmptyPaycheckAmount = "€0"
         let newerMonth = try XCTUnwrap(calendar.dateInterval(of: .month, for: Date())?.start)
         let emptyMonth = try XCTUnwrap(calendar.date(byAdding: .month, value: -1, to: newerMonth))
         let olderMonth = try XCTUnwrap(calendar.date(byAdding: .month, value: -2, to: newerMonth))
@@ -1374,13 +1373,13 @@ final class ShiftLedgerUITests: XCTestCase {
         let olderStart = try XCTUnwrap(calendar.date(bySettingHour: 8, minute: 0, second: 0, of: olderDay))
         let newerStart = try XCTUnwrap(calendar.date(bySettingHour: 8, minute: 0, second: 0, of: newerMonth))
         try addCalendarShift(start: olderStart, calendar: calendar, in: app)
-        try assertShiftCount(1, expectedHeroAmount: "1.00", in: app)
+        try assertShiftCount(1, expectedHeroAmount: "1", in: app)
         let olderID = try firstShiftCardIdentifier(in: app)
         try requireCondition(UUID(uuidString: String(olderID.dropFirst("overview.shift.".count))) != nil,
                              message: "Historical Shift must expose its persisted UUID")
 
         try addCalendarShift(start: newerStart, calendar: calendar, in: app)
-        try assertShiftCount(2, expectedHeroAmount: "1.00", in: app)
+        try assertShiftCount(2, expectedHeroAmount: "1", in: app)
         let newerID = try XCTUnwrap(homeRecentCards(in: app).map { ledgerCardID(for: $0.identifier) }.first { $0 != olderID })
         try requireCondition(UUID(uuidString: String(newerID.dropFirst("overview.shift.".count))) != nil,
                              message: "Newer Shift must expose a distinct persisted UUID")
@@ -1393,7 +1392,7 @@ final class ShiftLedgerUITests: XCTestCase {
         try assertOverviewExists(in: app)
         try assertGlobalHistory(
             month: newerMonth,
-            amount: "1.00",
+            amount: "Approximately 1",
             expectedCardContribution: expectedCardContribution,
             identities: identities,
             in: app
@@ -1415,7 +1414,7 @@ final class ShiftLedgerUITests: XCTestCase {
         try navigatePayroll(identifier: "overview.period.previous", in: app)
         try assertGlobalHistory(
             month: emptyMonth,
-            amount: "0.00",
+            amount: "0",
             expectedCardContribution: expectedCardContribution,
             identities: identities,
             in: app
@@ -1426,7 +1425,7 @@ final class ShiftLedgerUITests: XCTestCase {
         try navigatePayroll(identifier: "overview.period.previous", in: app)
         try assertGlobalHistory(
             month: olderMonth,
-            amount: "1.00",
+            amount: "Approximately 1",
             expectedCardContribution: expectedCardContribution,
             identities: identities,
             in: app
@@ -1437,7 +1436,7 @@ final class ShiftLedgerUITests: XCTestCase {
         try navigatePayroll(identifier: "overview.period.next", in: app)
         try assertGlobalHistory(
             month: newerMonth,
-            amount: "1.00",
+            amount: "Approximately 1",
             expectedCardContribution: expectedCardContribution,
             identities: identities,
             in: app
@@ -1469,7 +1468,7 @@ final class ShiftLedgerUITests: XCTestCase {
         selectHome(in: app)
         try assertGlobalHistory(
             month: newerMonth,
-            amount: "1.00",
+            amount: "Approximately 1",
             expectedCardContribution: expectedCardContribution,
             identities: identities,
             in: app
@@ -1487,7 +1486,7 @@ final class ShiftLedgerUITests: XCTestCase {
         try navigatePayroll(identifier: "overview.period.previous", in: app)
         try assertGlobalHistory(
             month: emptyMonth,
-            amount: "0.00",
+            amount: "0",
             expectedCardContribution: expectedCardContribution,
             identities: identities,
             in: app
@@ -1534,7 +1533,7 @@ final class ShiftLedgerUITests: XCTestCase {
         try assertOverviewExists(in: app)
         try assertGlobalHistory(
             month: emptyMonth,
-            amount: "0.00",
+            amount: "0",
             expectedCardContribution: expectedCardContribution,
             identities: identities,
             in: app
@@ -1542,7 +1541,7 @@ final class ShiftLedgerUITests: XCTestCase {
         try navigatePayroll(identifier: "overview.period.previous", in: app)
         try assertGlobalHistory(
             month: olderMonth,
-            amount: "1.00",
+            amount: "Approximately 1",
             expectedCardContribution: expectedCardContribution,
             identities: identities,
             in: app
@@ -1845,7 +1844,8 @@ final class ShiftLedgerUITests: XCTestCase {
         in app: XCUIApplication,
         scheduledPayroll: Bool = true,
         name: String = "Runtime shift",
-        pay: String = "1.004"
+        pay: String = "1.004",
+        captureEditableRate: Bool = false
     ) throws {
         attachScreenshot(named: "00-onboarding-initial", from: app)
 
@@ -1899,6 +1899,10 @@ final class ShiftLedgerUITests: XCTestCase {
 
         reachableAmount.tap()
         reachableAmount.typeText(pay)
+        if captureEditableRate {
+            XCTAssertEqual(reachableAmount.value as? String, pay)
+            attachScreenshot(named: "SL571-en-L-editable-precision", from: app)
+        }
 
         // decimalPad has no Return button.
         // Move first-responder back to the normal text field, then use its
@@ -1996,6 +2000,13 @@ final class ShiftLedgerUITests: XCTestCase {
         )
 
         secondContinue.tap()
+
+        if captureEditableRate {
+            let reviewedAmount = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label == %@", "Amount, Approximately 1")).firstMatch
+            XCTAssertTrue(reviewedAmount.waitForExistence(timeout: 5))
+            attachScreenshot(named: "SL571-en-L-rounded-review", from: app)
+        }
 
         let start = try requireElement(
             app.buttons["Start"],
@@ -2148,28 +2159,14 @@ final class ShiftLedgerUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["paycheckResult.exact.difference"].exists)
         attachScreenshot(named: "04-paycheck-result-top", from: app)
 
-        let toggle = try scrollToHittable(
-            requerying: { app.buttons["paycheckResult.exact.toggle"] },
+        let note = try scrollToHittable(
+            requerying: { app.staticTexts["paycheckResult.approximation"] },
             in: app, direction: .towardBottom,
-            message: "Exact amounts disclosure must be reachable"
+            message: "Unrounded calculations must be explained"
         )
-        toggle.tap()
-        XCTAssertEqual(toggle.label, "Hide exact amounts")
-
-        let exactValues = [
-            ("paycheckResult.exact.expected", "2.008 EUR"),
-            ("paycheckResult.exact.actual", "2.01 EUR"),
-            ("paycheckResult.exact.difference", "+0.002 EUR")
-        ] + (0 ... 1).flatMap { index in
-            [
-                ("paycheckResult.breakdown.row.\(index).exactRate", "1.004 EUR / shift"),
-                ("paycheckResult.breakdown.row.\(index).exactAmount", "1.004 EUR")
-            ]
-        }
-        for (identifier, amount) in exactValues {
-            let field = try requireElement(app.descendants(matching: .any)[identifier],
-                                           message: "Exact evidence must remain available for \(identifier)")
-            XCTAssertEqual(field.value as? String, amount)
+        XCTAssertEqual(note.label, "Amounts are rounded for display. Calculations use unrounded values.")
+        for amount in breakdownAmounts {
+            XCTAssertTrue(amount.label.contains("Approximately €1"), amount.label)
         }
 
         let done = try requireElement(
@@ -2973,8 +2970,8 @@ extension ShiftLedgerUITests {
             XCTAssertTrue(app.buttons[id + ".edit"].waitForExistence(timeout: 5))
             let description = app.buttons[id].label
             XCTAssertTrue(description.contains("Work type: Desk"), description)
-            XCTAssertTrue(description.contains("Rate: €1.004 / shift"), description)
-            XCTAssertTrue(description.contains("Exact contribution: €1.004"), description)
+            XCTAssertTrue(description.contains("Rate: Approximately €1 / shift"), description)
+            XCTAssertTrue(description.contains("Expected: Approximately €1"), description)
         }
 
         _ = try scrollToHittable(filters, in: app, direction: .towardTop, message: "Filters after edit")

@@ -100,7 +100,8 @@ final class AppLaunchResolver {
     // multi-Job catalog directly in the explicitly isolated test store.
     private func seedJobArchiveFixture(in stack: CoreDataStack, count: Int) throws {
         let context = stack.viewContext
-        var jobs: [(UUID, UUID)] = []
+        let historyDetails = arguments.contains("-ui-testing-archive-history-details")
+        var jobs: [(UUID, WorkTypeEntity)] = []
         for index in 0..<count {
             let job = JobEntity(context: context)
             job.id = UUID()
@@ -119,16 +120,31 @@ final class AppLaunchResolver {
             rate.amount = "100.004"
             rate.job = job
             rate.workType = type
-            jobs.append((job.id, type.id))
+            jobs.append((job.id, type))
         }
         try context.save()
         let shifts = ShiftStorage(stack: stack)
-        for (jobID, workTypeID) in jobs {
+        for (jobID, workType) in jobs {
             for day in 0..<2 {
-                let start = Date(timeIntervalSince1970: 1_791_446_400 + Double(day) * 86_400)
-                try shifts.save(Shift(jobID: jobID, workTypeID: workTypeID, start: start,
-                                      end: start.addingTimeInterval(3600)), forJobID: jobID)
+                let overnight = historyDetails && day == 1
+                let start = Date(timeIntervalSince1970: 1_791_446_400 + Double(day) * 86_400
+                                 + (overnight ? 13 * 3600 : 0))
+                let unpaidBreak = overnight
+                    ? UnpaidBreak(start: start.addingTimeInterval(5400), end: start.addingTimeInterval(7200))
+                    : nil
+                try shifts.save(Shift(jobID: jobID, workTypeID: workType.id, start: start,
+                                      end: start.addingTimeInterval(overnight ? 10_800 : 3600),
+                                      unpaidBreak: unpaidBreak), forJobID: jobID)
             }
+        }
+        if historyDetails {
+            for (_, workType) in jobs { workType.isArchived = true }
+            try context.save()
+        }
+        if arguments.contains("-ui-testing-all-jobs-archived") {
+            let request = NSFetchRequest<JobEntity>(entityName: "JobEntity")
+            for job in try context.fetch(request) { job.isArchived = true }
+            try context.save()
         }
     }
 #endif

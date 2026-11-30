@@ -13,7 +13,6 @@ final class OverviewViewController: UIViewController {
     private let timeZoneIdentifier: String
     private let displayLocale: Locale
     private let shiftCardMapper: OverviewShiftCardMapper
-    private let displayedCurrencyValue: (Decimal, String, Locale) -> Decimal?
     private let deleteShift: ((UUID, UUID) -> Result<Void, EditShiftDeleteFailure>)?
     private weak var recentShiftConfirmation: UIAlertController?
     private var pendingDeletion: (shift: Shift, index: Int)?
@@ -27,14 +26,12 @@ final class OverviewViewController: UIViewController {
         currencyCode: String,
         timeZoneIdentifier: String,
         displayLocale: Locale = CurrencySelectionItem.applicationDisplayLocale,
-        displayedCurrencyValue: @escaping (Decimal, String, Locale) -> Decimal? = OverviewFormatting.displayedCurrencyValue,
         deleteShift: ((UUID, UUID) -> Result<Void, EditShiftDeleteFailure>)? = nil
     ) {
         self.viewModel = viewModel
         self.currencyCode = currencyCode
         self.timeZoneIdentifier = timeZoneIdentifier
         self.displayLocale = displayLocale
-        self.displayedCurrencyValue = displayedCurrencyValue
         self.deleteShift = deleteShift
         self.shiftCardMapper = OverviewShiftCardMapper(
             currencyCode: currencyCode,
@@ -286,15 +283,16 @@ final class OverviewViewController: UIViewController {
 
             guard let cards = shiftCards(for: content) else { return }
 
+            let money = MonetaryPresentation(currencyCode: currencyCode, locale: displayLocale)
+            let gross = money.amount(breakdown.expectedGross, includesCurrency: false)
+            let showRoundingExplanation = gross.isAdjusted
+                || breakdown.shiftBreakdowns.contains { money.amount($0.basePay).isAdjusted }
             overviewView.renderContent(
-                expectedGross: OverviewFormatting.heroAmount(
-                    breakdown.expectedGross,
-                    currencyCode: currencyCode,
-                    locale: displayLocale
-                ),
+                expectedGross: gross.text,
                 expectedGrossContext: OverviewStrings.expectedGrossContext(currencyCode: currencyCode),
                 amountLocale: displayLocale,
-                precisionExplanation: precisionExplanation(for: breakdown),
+                showRoundingExplanation: showRoundingExplanation,
+                expectedGrossAccessibilityText: gross.accessibilityText,
                 period: periodText.date,
                 periodTime: periodText.time,
                 periodAccessibilityLabel: periodText.accessibilityLabel,
@@ -417,36 +415,6 @@ final class OverviewViewController: UIViewController {
                 message: OverviewStrings.calculationErrorMessage
             )
         }
-    }
-
-    private func precisionExplanation(for breakdown: ExpectedGrossBreakdown) -> OverviewView.PrecisionExplanation? {
-        // Reconcile only the display representations of the selected-period breakdown.
-        // The exact gross and individual contributions remain supplied by Domain.
-        var displayedRows = Decimal.zero
-        for item in breakdown.shiftBreakdowns {
-            guard var displayed = displayedCurrencyValue(item.basePay, currencyCode, displayLocale) else {
-                return nil // Optional presentation cannot invalidate a successful payroll calculation.
-            }
-            var sum = Decimal.zero
-            guard NSDecimalAdd(&sum, &displayedRows, &displayed, .bankers) == .noError else {
-                return nil
-            }
-            displayedRows = sum
-        }
-        guard let displayedGross = displayedCurrencyValue(breakdown.expectedGross, currencyCode, displayLocale) else {
-            return nil
-        }
-        let nonzeroDisplayedAsZero = breakdown.expectedGross != .zero && displayedGross == .zero
-        guard displayedRows != displayedGross || nonzeroDisplayedAsZero else { return nil }
-        guard let exactTotal = OverviewFormatting.exactCurrency(
-                breakdown.expectedGross, currencyCode: currencyCode, locale: displayLocale
-              ) else { return nil }
-        return OverviewView.PrecisionExplanation(
-            exactTotal: exactTotal,
-            displayedTotal: OverviewFormatting.currency(
-                breakdown.expectedGross, currencyCode: currencyCode, locale: displayLocale
-            )
-        )
     }
 
     private func formattedPeriod(

@@ -81,22 +81,72 @@ final class SL569JobArchiveUITests: XCTestCase {
     }
 
     @MainActor
-    func testSingleJobExplainsProtectionAndRetainsHome() {
+    func testSingleJobCanArchiveRestoreMutateAndArchiveAgain() throws {
+        continueAfterFailure = false
         let app = launch(single: true)
         let tabs = app.tabBars.firstMatch
-        XCTAssertTrue(tabs.buttons["Settings"].waitForExistence(timeout: 15))
-        tabs.buttons["Settings"].tap()
-        let action = revealSettingsAction(in: app)
-        action.tap()
-        let alert = app.alerts.firstMatch
-        XCTAssertTrue(alert.staticTexts["The last active job cannot be archived."].waitForExistence(timeout: 5))
-        XCTAssertFalse(alert.buttons["Archive"].exists)
-        capture("09-last-active", app)
-        alert.buttons.firstMatch.tap()
-        tabs.buttons["Home"].tap()
-        XCTAssertTrue(tabs.buttons["Home"].isSelected)
-        tabs.buttons["Archive"].tap()
-        XCTAssertEqual(app.tables["archive.jobs.list"].cells.count, 0)
+        let list = app.tables["jobSelection.list"]
+        func archiveFromSettings() {
+            XCTAssertTrue(tabs.buttons["Settings"].waitForExistence(timeout: 15))
+            tabs.buttons["Settings"].tap()
+            revealSettingsAction(in: app).tap()
+            let alert = app.alerts.firstMatch
+            let message = alert.staticTexts.containing(
+                NSPredicate(format: "label CONTAINS %@", "There will be no active jobs.")
+            ).firstMatch
+            XCTAssertTrue(message.waitForExistence(timeout: 5))
+            XCTAssertTrue(message.label.contains("You can restore this job from the archive."))
+            capture("09-last-active-confirmation", app)
+            alert.buttons["Archive"].tap()
+            XCTAssertTrue(list.waitForExistence(timeout: 10))
+            XCTAssertFalse(tabs.exists)
+        }
+
+        archiveFromSettings()
+        let id = list.cells["Unnamed Job"].identifier
+        app.terminate()
+        app.launchArguments.removeAll { $0 == "-ui-testing-reset-store" }
+        app.launch()
+        let row = list.cells[id]
+        XCTAssertTrue(row.waitForExistence(timeout: 15))
+        XCTAssertTrue(String(describing: row.value).contains("Archived"))
+        checkArchivedHistory(of: row, in: app, screenshot: "10-sole-archive-after-relaunch")
+        let restore = app.buttons["archive.history.restore"]
+        XCTAssertTrue(restore.isHittable)
+        restore.tap()
+        app.alerts.buttons["Restore"].tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        XCTAssertFalse(tabs.exists)
+        row.tap()
+
+        let count = app.buttons["home.savedShifts"]
+        XCTAssertTrue(count.waitForExistence(timeout: 10))
+        XCTAssertEqual(count.value as? String, "2")
+        let recent = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@", "home.recentShift."))
+        let deleted = recent.firstMatch
+        let deletedID = deleted.identifier
+        let remaining = try XCTUnwrap(recent.allElementsBoundByIndex.last?.identifier)
+        deleted.swipeLeft()
+        let delete = app.buttons["Delete"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 5))
+        delete.tap()
+        app.alerts.buttons["Delete Shift"].tap()
+        XCTAssertTrue(app.cells[deletedID].waitForNonExistence(timeout: 10))
+        XCTAssertEqual(count.value as? String, "1")
+
+        archiveFromSettings()
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.tap()
+        let history = app.tables["archive.history.list"]
+        XCTAssertTrue(history.waitForExistence(timeout: 10))
+        let rows = history.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "archive.history.shift.")
+        )
+        XCTAssertEqual(rows.allElementsBoundByIndex.map(\.identifier),
+                       ["archive.history.shift." + String(remaining.dropFirst("home.recentShift.".count))])
+        let total = history.descendants(matching: .any)["archive.history.total"]
+        XCTAssertTrue(String(describing: total.value).contains("Approximately €100"))
+        capture("11-sole-archive-after-shift-mutation", app)
     }
 
     @MainActor
@@ -140,7 +190,7 @@ final class SL569JobArchiveUITests: XCTestCase {
         let history = app.tables["archive.history.list"]
         XCTAssertTrue(history.waitForExistence(timeout: 10))
         let total = history.descendants(matching: .any)["archive.history.total"]
-        XCTAssertTrue(String(describing: total.value).replacingOccurrences(of: ",", with: ".").contains("200.008"))
+        XCTAssertTrue(String(describing: total.value).replacingOccurrences(of: ",", with: ".").contains("200.01"))
         let rows = history.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "archive.history.shift."))
         XCTAssertEqual(rows.count, 2)
         XCTAssertFalse(app.buttons["overview.addShift"].exists)

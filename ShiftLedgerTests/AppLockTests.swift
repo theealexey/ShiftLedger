@@ -109,6 +109,66 @@ struct AppLockTests {
         #expect(shield.retry.isEnabled)
     }
 
+    @Test func appLockCoversRestoredJobWhenReturningFromBackground() async throws {
+        let fixture = try Fixture()
+        let store = try await JobSelectionTestStore.make()
+        defer { fixture.cleanUp(); try? store.close() }
+        let id = try store.insertJob(index: 1, archived: true).id
+        let storage = JobStorage(stack: store.stack)
+        let catalog = try storage.loadCatalog()
+        fixture.defaults.set(true, forKey: "appLock.enabled")
+        fixture.lock.didEnterBackground()
+        let composition = AppFlowComposition(stack: store.stack)
+        let coordinator = AppCoordinator(window: fixture.window, resolveLaunch: {
+            AppLaunchResolution(composition: composition, destination: .jobSelection(catalog))
+        }, appLock: fixture.lock, makeNavigationController: { ImmediateNavigationController() })
+        defer { coordinator.stop(); fixture.window.isHidden = true; fixture.window.rootViewController = nil }
+        fixture.window.makeKeyAndVisible()
+        coordinator.start()
+
+        for _ in 0..<100 where !(fixture.window.rootViewController is UINavigationController) {
+            await Task.yield()
+        }
+        let selectionNavigation = try #require(fixture.window.rootViewController as? UINavigationController)
+        let selection = try #require(selectionNavigation.topViewController as? JobSelectionViewController)
+        #expect(fixture.lock.isLocked)
+        #expect(selectionNavigation.view.accessibilityElementsHidden)
+        fixture.window.layoutIfNeeded()
+
+        fixture.lock.didBecomeActive()
+        await fixture.authentication.complete(.success(true))
+        await fixture.waitForCompletion()
+        #expect(!fixture.lock.isLocked)
+
+        selection.onSelectArchivedJob?(id)
+        let history = try #require(selectionNavigation.topViewController as? ArchivedJobHistoryViewController)
+        fixture.window.layoutIfNeeded()
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(5))
+        while history.viewIfLoaded?.window == nil, clock.now < deadline {
+            try await clock.sleep(for: .milliseconds(10))
+        }
+        try #require(history.viewIfLoaded?.window != nil)
+        history.onRestore?()
+        #expect(selectionNavigation.topViewController === selection)
+        #expect(try storage.loadCatalog().first?.isArchived == false)
+        selection.onSelectJob?(id)
+        let main = try #require(fixture.window.rootViewController as? UITabBarController)
+        #expect(!main.view.accessibilityElementsHidden)
+
+        fixture.lock.willResignActive()
+        fixture.lock.didEnterBackground()
+        #expect(fixture.lock.isLocked)
+        #expect(main.view.accessibilityElementsHidden)
+        #expect(fixture.window.subviews.last?.accessibilityIdentifier == "appLock.shield")
+        fixture.lock.didBecomeActive()
+        await fixture.authentication.complete(.success(true))
+        await fixture.waitForCompletion()
+        #expect(!fixture.lock.isLocked)
+        #expect(!main.view.accessibilityElementsHidden)
+        #expect(fixture.window.rootViewController === main)
+    }
+
     @Test func argumentDomainCannotOverrideSavedProtection() throws {
         let fixture = try Fixture()
         defer { fixture.cleanUp() }
@@ -235,6 +295,16 @@ struct AppLockTests {
     private func findSwitch(in view: UIView) -> UISwitch? {
         if let control = view as? UISwitch { return control }
         return view.subviews.lazy.compactMap { findSwitch(in: $0) }.first
+    }
+
+    private final class ImmediateNavigationController: UINavigationController {
+        override func pushViewController(_ viewController: UIViewController, animated: Bool) {
+            super.pushViewController(viewController, animated: false)
+        }
+
+        override func popViewController(animated: Bool) -> UIViewController? {
+            super.popViewController(animated: false)
+        }
     }
 
     @MainActor

@@ -134,6 +134,48 @@
         "ru" : { "stringUnit" : { "state" : "translated", "value" : "Проверка владельца недоступна. Установите код-пароль устройства в настройках и повторите попытку." } }
       }
     },
+    "archive.restore.action" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Restore" } },
+        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Восстановить" } }
+      }
+    },
+    "archive.restore.title" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Restore job?" } },
+        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Восстановить работу?" } }
+      }
+    },
+    "archive.restore.message" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "“%@” will become active again. Its saved shifts and financial history will be preserved." } },
+        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Работа «%@» снова станет активной. Сохранённые смены и финансовая история сохранятся." } }
+      }
+    },
+    "archive.history.restore.catalogFailed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "The job was restored, but the job list could not be loaded. Retry loading the list." } },
+        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Работа восстановлена, но список не загрузился. Повторите загрузку." } }
+      }
+    },
+    "archive.restore.failed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Could not restore the job. Try again." } },
+        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Не удалось восстановить работу. Повторите попытку." } }
+      }
+    },
+    "monetary.tiny.negativeAmount" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Negative amount with a magnitude less than %@" } },
+        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Отрицательная сумма по модулю меньше %@" } }
+      }
+    },
     "archive.jobs.loadFailed" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -146,6 +188,13 @@
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Archived jobs" } },
         "ru" : { "stringUnit" : { "state" : "translated", "value" : "Архивированные работы" } }
+      }
+    },
+    "archive.history.compactTitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "History" } },
+        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Архив" } }
       }
     },
     "archive.history.title" : {
@@ -246,11 +295,11 @@
         "ru" : { "stringUnit" : { "state" : "translated", "value" : "Текущая работа" } }
       }
     },
-    "jobArchive.lastActive" : {
+    "jobArchive.lastActiveConfirmation" : {
       "extractionState" : "manual",
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "The last active job cannot be archived." } },
-        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Последнюю активную работу нельзя архивировать." } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "“%@”\nThere will be no active jobs. Saved shifts and financial history will be kept. You can restore this job from the archive." } },
+        "ru" : { "stringUnit" : { "state" : "translated", "value" : "«%@»\nАктивных работ не останется. Смены и финансовая история сохранятся. Работу можно восстановить из архива." } }
       }
     },
     "jobArchive.failed" : {
@@ -312,8 +361,8 @@
     "jobSelection.noActive" : {
       "extractionState" : "manual",
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "No active Jobs are available. Select an archived Job to view its read-only history." } },
-        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Нет активных работ. Выберите архивную работу, чтобы просмотреть её историю в режиме чтения." } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "No active jobs. Open an archived job to view its history or restore it." } },
+        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Нет активных работ. Откройте архивную работу, чтобы посмотреть историю или восстановить её." } }
       }
     },
     "jobSelection.error.title" : {
@@ -1325,13 +1374,6 @@
         "ru" : { "stringUnit" : { "state" : "translated", "value" : "Пока нет сохранённых смен." } }
       }
     },
-    "overview.shift.exactAmountDetail" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Exact amount" } },
-        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Точная сумма" } }
-      }
-    },
     "overview.shift.unpaidBreakDetail" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1626,34 +1668,6 @@
         "ru" : { "stringUnit" : { "state" : "translated", "value" : "За все расчётные периоды" } }
       }
     },
-    "overview.receipt.exactContribution" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Exact contribution" } },
-        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Точный вклад" } }
-      }
-    },
-    "overview.receipt.exactTotal" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Exact total" } },
-        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Точный итог" } }
-      }
-    },
-    "overview.receipt.displayedTotal" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Displayed" } },
-        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Показано" } }
-      }
-    },
-    "overview.receipt.roundedForDisplay" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Amounts rounded for display" } },
-        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Суммы округлены для показа" } }
-      }
-    },
     "overview.shiftsInPeriod" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1871,39 +1885,11 @@
         "ru" : { "stringUnit" : { "state" : "translated", "value" : "Указанная сумма выше ожидаемой." } }
       }
     },
-    "paycheckResult.exact.show" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Show exact amounts" } },
-        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Показать точные суммы" } }
-      }
-    },
-    "paycheckResult.exact.hide" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Hide exact amounts" } },
-        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Скрыть точные суммы" } }
-      }
-    },
-    "paycheckResult.exact.rate" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Exact rate" } },
-        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Точная ставка" } }
-      }
-    },
-    "paycheckResult.exact.contribution" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Exact contribution" } },
-        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Точная сумма за смену" } }
-      }
-    },
     "paycheckResult.approximation.note" : {
       "extractionState" : "manual",
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Amounts marked ≈ are rounded for display." } },
-        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Суммы со знаком ≈ округлены для отображения." } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Amounts are rounded for display. Calculations use unrounded values." } },
+        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Суммы округлены для отображения. В расчётах используются неокруглённые значения." } }
       }
     },
     "paycheckResult.approximation.value" : {

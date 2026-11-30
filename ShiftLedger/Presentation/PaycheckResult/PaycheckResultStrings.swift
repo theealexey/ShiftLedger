@@ -39,37 +39,28 @@ enum PaycheckResultStrings {
             table: "Localizable"
         )
     }
-    static var showExactAmounts: String {
-        String(localized: "paycheckResult.exact.show", table: "Localizable")
-    }
-    static var hideExactAmounts: String {
-        String(localized: "paycheckResult.exact.hide", table: "Localizable")
-    }
-    static var exactRate: String {
-        String(localized: "paycheckResult.exact.rate", table: "Localizable")
-    }
-    static var exactContribution: String {
-        String(localized: "paycheckResult.exact.contribution", table: "Localizable")
-    }
     static var approximationNote: String {
         String(localized: "paycheckResult.approximation.note", table: "Localizable")
     }
 
-    static func approximate(_ amount: String) -> String {
-        String(format: String(localized: "paycheckResult.approximation.value", table: "Localizable"), amount)
+    static func approximate(_ amount: String, locale: Locale) -> String {
+        String(format: monetaryString("paycheckResult.approximation.value", locale: locale), amount)
     }
 
-    static func belowMinorUnit(_ bound: String, negative: Bool, isDifference: Bool) -> String {
-        let format = if isDifference {
-            if negative {
-                String(localized: "paycheckResult.tiny.negative", table: "Localizable")
-            } else {
-                String(localized: "paycheckResult.tiny.positive", table: "Localizable")
-            }
+    static func belowMinorUnit(_ bound: String, negative: Bool, isDifference: Bool, locale: Locale) -> String {
+        let key = if negative {
+            isDifference ? "paycheckResult.tiny.negative" : "monetary.tiny.negativeAmount"
         } else {
-            String(localized: "paycheckResult.tiny.amount", table: "Localizable")
+            isDifference ? "paycheckResult.tiny.positive" : "paycheckResult.tiny.amount"
         }
-        return String(format: format, bound)
+        return String(format: monetaryString(key, locale: locale), bound)
+    }
+
+    private static func monetaryString(_ key: String, locale: Locale) -> String {
+        let bundle = locale.language.languageCode
+            .flatMap { Bundle.main.path(forResource: $0.identifier, ofType: "lproj") }
+            .flatMap(Bundle.init(path:)) ?? .main
+        return bundle.localizedString(forKey: key, value: nil, table: "Localizable")
     }
 
     static var done: String { String(localized: "common.done", table: "Localizable") }

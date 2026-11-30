@@ -482,7 +482,7 @@ struct PaycheckResultViewControllerTests {
         #expect(difference.text?.contains("50") == true)
     }
 
-    @Test("Exact amounts disclosure is reversible and exposes full totals and row evidence")
+    @Test("Paycheck shows the bounded difference and rounding explanation")
     func exactAmountsDisclosure() throws {
         let expected = try #require(Decimal(string: "1.6666666666666666666666666666666666666", locale: locale))
         let actual = try #require(Decimal(string: "1.666666666667", locale: locale))
@@ -492,31 +492,14 @@ struct PaycheckResultViewControllerTests {
         let controller = PaycheckResultViewController(comparison: comparison, currencyCode: "SEK",
             timeZoneIdentifier: "UTC", workTypes: [], displayLocale: locale)
         controller.loadViewIfNeeded()
-        let toggle: UIButton = try requireView(identifier: "paycheckResult.exact.toggle", in: controller.view)
-        let exactDifference: UIView = try requireView(identifier: "paycheckResult.exact.difference", in: controller.view)
-        let exactAmount: UIView = try requireView(identifier: "paycheckResult.breakdown.row.0.exactAmount", in: controller.view)
-        let exactRate: UIView = try requireView(identifier: "paycheckResult.breakdown.row.0.exactRate", in: controller.view)
         let difference: UILabel = try requireView(identifier: "paycheckResult.difference.value", in: controller.view)
-        let containers = try [exactDifference, exactAmount, exactRate].map { field in
-            try #require(field.superview)
-        }
-
-        #expect(toggle.accessibilityLabel == PaycheckResultStrings.showExactAmounts)
-        #expect(containers.allSatisfy { $0.isHidden && $0.accessibilityElementsHidden })
+        let note: UILabel = try requireView(identifier: "paycheckResult.approximation", in: controller.view)
         #expect(difference.text?.hasPrefix("+<") == true)
         #expect(difference.accessibilityLabel?.contains("<") == false)
-
-        toggle.sendActions(for: .touchUpInside)
-        #expect(toggle.accessibilityLabel == PaycheckResultStrings.hideExactAmounts)
-        #expect(containers.allSatisfy { !$0.isHidden && !$0.accessibilityElementsHidden })
-        #expect(exactDifference.isAccessibilityElement)
-        #expect(exactDifference.accessibilityValue == "+0.0000000000003333333333333333333333334 SEK")
-        #expect(exactAmount.accessibilityValue == "1.6666666666666666666666666666666666666 SEK")
-        #expect(exactRate.accessibilityValue?.hasPrefix("100.0004 SEK / ") == true)
-
-        toggle.sendActions(for: .touchUpInside)
-        #expect(toggle.accessibilityLabel == PaycheckResultStrings.showExactAmounts)
-        #expect(containers.allSatisfy { $0.isHidden && $0.accessibilityElementsHidden })
+        #expect(note.text == PaycheckResultStrings.approximationNote)
+        #expect(comparison.expected.expectedGross == expected)
+        #expect(comparison.actualGross.amount == actual)
+        #expect(comparison.difference == actual - expected)
     }
 
     @Test("Done action invokes callback exactly once")

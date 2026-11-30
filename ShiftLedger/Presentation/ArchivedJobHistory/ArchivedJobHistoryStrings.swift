@@ -1,6 +1,15 @@
 import Foundation
 
 enum ArchivedJobHistoryStrings {
+    static var restore: String { String(localized: "archive.restore.action") }
+    static var restoreTitle: String { String(localized: "archive.restore.title") }
+    static var catalogFailed: String { String(localized: "archive.history.restore.catalogFailed") }
+    static var restoreFailed: String { String(localized: "archive.restore.failed") }
+    static func restoreMessage(_ name: String) -> String {
+        String(format: String(localized: "archive.restore.message"), name)
+    }
+
+    static var compactTitle: String { String(localized: "archive.history.compactTitle", table: "Localizable") }
     static var title: String { String(localized: "archive.history.title", table: "Localizable") }
     static var jobsTitle: String { String(localized: "archive.jobs.title", table: "Localizable") }
     static var readOnly: String { String(localized: "archive.readOnly", table: "Localizable") }

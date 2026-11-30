@@ -77,7 +77,17 @@ struct OverviewViewControllerTests {
           arguments: [CGFloat(320), 375, 402], ["ru_RU", "en_US"])
     func grossAmountRemainsWhole(_ width: CGFloat, _ localeID: String) throws {
         let locale = Locale(identifier: localeID)
-        for amountText in ["0", "1", "4700", "1234567.89", "999999999999.99", "1.004"] {
+        let russian = localeID == "ru_RU"
+        let samples: [(String, String, String)] = [
+            ("0", "0", "0"), ("1", "1", "1"),
+            ("4700", russian ? "4\u{00A0}700" : "4,700", russian ? "4\u{00A0}700" : "4,700"),
+            ("1234567.89", russian ? "1\u{00A0}234\u{00A0}567,89" : "1,234,567.89",
+             russian ? "1\u{00A0}234\u{00A0}567,89" : "1,234,567.89"),
+            ("999999999999.99", russian ? "999\u{00A0}999\u{00A0}999\u{00A0}999,99" : "999,999,999,999.99",
+             russian ? "999\u{00A0}999\u{00A0}999\u{00A0}999,99" : "999,999,999,999.99"),
+            ("1.004", "≈1", russian ? "Приблизительно 1" : "Approximately 1")
+        ]
+        for (amountText, expected, expectedAccessibilityValue) in samples {
             let amount = try #require(Decimal(string: amountText))
             let job = try Job(id: testWorkTypeID, currencyCode: "EUR",
                 timeZoneIdentifier: "Europe/Stockholm", basePayBasis: .fixedPerShift,
@@ -95,7 +105,6 @@ struct OverviewViewControllerTests {
             let root = try requireRootView(controller)
             let label: UILabel = try requireView(identifier: "overview.expectedGross.amount", in: root)
             let caption: UILabel = try requireView(identifier: "overview.expectedGross.label", in: root)
-            let expected = OverviewFormatting.heroAmount(amount, currencyCode: "EUR", locale: locale)
             for appearance: UIUserInterfaceStyle in [.light, .dark] {
                 controller.overrideUserInterfaceStyle = appearance
                 var normalFontSize: CGFloat?
@@ -105,7 +114,7 @@ struct OverviewViewControllerTests {
                     root.layoutIfNeeded()
                     root.layoutIfNeeded()
                     #expect(label.text == expected)
-                    #expect(label.accessibilityLabel?.contains(expected) == true)
+                    #expect(label.accessibilityLabel?.hasSuffix(", \(expectedAccessibilityValue)") == true)
                     #expect(label.numberOfLines == 1 && !label.adjustsFontSizeToFitWidth)
                     let natural = label.intrinsicContentSize
                     #expect(label.bounds.width + 0.5 >= natural.width)
@@ -809,45 +818,29 @@ struct OverviewViewControllerTests {
         let hero: UILabel = try requireView(identifier: "overview.expectedGross.amount", in: root)
         let explanation: UILabel = try requireView(identifier: "overview.receipt.precision", in: root)
         let twelveAmount = try #require(Decimal(string: "12.048"))
-        let exactTwelve = try #require(OverviewFormatting.exactCurrency(
-            twelveAmount, currencyCode: "EUR", locale: displayLocale
-        ))
-        let exactOne = try #require(OverviewFormatting.exactCurrency(
-            rate, currencyCode: "EUR", locale: displayLocale
-        ))
-        #expect(exactTwelve.contains("12.048"))
-        #expect(exactOne.contains("1.004"))
-        #expect(hero.text == "12.05")
-        #expect(explanation.text == OverviewStrings.roundedForDisplay)
-        let exactField: UILabel = try requireView(identifier: "overview.receipt.precision.exact", in: root)
-        let displayedField: UILabel = try requireView(identifier: "overview.receipt.precision.displayed", in: root)
+        #expect(try requireContent(subject.viewModel.state).expectedBreakdown?.expectedGross == twelveAmount)
+        #expect(hero.text == "≈12.05")
+        #expect(explanation.text == PaycheckResultStrings.approximationNote)
         let gross: UIView = try requireView(identifier: "overview.expectedGross.hero", in: root)
-        let exactTotal: UIView = try requireView(identifier: "overview.receipt.precision.exactField", in: root)
-        let displayedTotal: UIView = try requireView(identifier: "overview.receipt.precision.displayedField", in: root)
-        #expect(exactField.text == exactTwelve)
-        #expect(displayedField.text == OverviewFormatting.currency(twelveAmount, currencyCode: "EUR", locale: displayLocale))
+        #expect(descendant(identifier: "overview.receipt.precision.exact", in: root) == nil)
         let populatedGrossElements = try #require(gross.accessibilityElements as? [UIView])
-        #expect(populatedGrossElements.count == 4)
-        #expect(populatedGrossElements[0] === hero)
-        #expect(populatedGrossElements[1] === exactTotal)
-        #expect(populatedGrossElements[2] === displayedTotal)
-        #expect(populatedGrossElements[3] === explanation)
+        #expect(populatedGrossElements == [hero, explanation])
         #expect(shiftCardIdentifiers(in: root).count == 13)
         let septemberCard: UIView = try requireView(
             identifier: "overview.shift.\(september[0].id.uuidString)", in: root
         )
-        #expect(septemberCard.accessibilityLabel?.contains(exactOne) == true)
+        #expect(septemberCard.accessibilityLabel?.contains("1.004") == false)
 
         let previous: UIButton = try requireView(identifier: "overview.period.previous", in: root)
         previous.sendActions(for: .touchUpInside)
-        #expect(hero.text == "1.00")
-        #expect(isEffectivelyHidden(explanation)) // One rounded row already reconciles with the displayed total.
+        #expect(hero.text == "≈1")
+        #expect(!isEffectivelyHidden(explanation))
         let historicalGrossElements = try #require(gross.accessibilityElements as? [UIView])
-        #expect(historicalGrossElements.count == 1)
+        #expect(historicalGrossElements.count == 2)
         #expect(historicalGrossElements[0] === hero)
         #expect(shiftCardIdentifiers(in: root).count == 13)
         previous.sendActions(for: .touchUpInside)
-        #expect(hero.text == "0.00")
+        #expect(hero.text == "0")
         #expect(isEffectivelyHidden(explanation))
         let emptyGrossElements = try #require(gross.accessibilityElements as? [UIView])
         #expect(emptyGrossElements.count == 1)
@@ -856,13 +849,9 @@ struct OverviewViewControllerTests {
         let next: UIButton = try requireView(identifier: "overview.period.next", in: root)
         next.sendActions(for: .touchUpInside)
         next.sendActions(for: .touchUpInside)
-        #expect(hero.text == "12.05")
+        #expect(hero.text == "≈12.05")
         let restoredGrossElements = try #require(gross.accessibilityElements as? [UIView])
-        #expect(restoredGrossElements.count == 4)
-        #expect(restoredGrossElements[0] === hero)
-        #expect(restoredGrossElements[1] === exactTotal)
-        #expect(restoredGrossElements[2] === displayedTotal)
-        #expect(restoredGrossElements[3] === explanation)
+        #expect(restoredGrossElements == [hero, explanation])
         #expect(shiftCardIdentifiers(in: root).count == 13)
     }
 
@@ -873,12 +862,8 @@ struct OverviewViewControllerTests {
         let firstRate = try #require(Decimal(string: "1.004"))
         let secondRate = try #require(Decimal(string: "2.006"))
         let expectedTotal = try #require(Decimal(string: "3.010"))
-        #expect(OverviewFormatting.exactCurrency(20, currencyCode: "EUR", locale: locale)
-            == OverviewFormatting.currency(20, currencyCode: "EUR", locale: locale))
-        let expectedFirst = localeIdentifier == "ru_RU" ? "1,004 €" : "€1.004"
-        let expectedSecond = localeIdentifier == "ru_RU" ? "2,006 €" : "€2.006"
-        #expect(OverviewFormatting.exactCurrency(firstRate, currencyCode: "EUR", locale: locale) == expectedFirst)
-        #expect(OverviewFormatting.exactCurrency(secondRate, currencyCode: "EUR", locale: locale) == expectedSecond)
+        let expectedFirst = localeIdentifier == "ru_RU" ? "≈1 €" : "≈€1"
+        let expectedSecond = localeIdentifier == "ru_RU" ? "≈2,01 €" : "≈€2.01"
         for basis in [BasePayBasis.hourly, .fixedPerShift] {
             let job = try Job(
                 id: testWorkTypeID, currencyCode: "EUR", timeZoneIdentifier: "Europe/Stockholm",
@@ -907,11 +892,10 @@ struct OverviewViewControllerTests {
             let cards = try OverviewShiftCardMapper(
                 currencyCode: "EUR", timeZoneIdentifier: job.timeZoneIdentifier, displayLocale: locale
             ).map(breakdown.shiftBreakdowns, workTypeNames: [testWorkTypeID: "Day"], selectedShiftID: nil, expandedShiftID: nil)
-            #expect(cards.map(\.exactExpectedAmount) == [expectedFirst, expectedSecond])
+            #expect(cards.map(\.expectedAmount) == [expectedFirst, expectedSecond])
             #expect(cards[0].appliedRate.hasPrefix(expectedFirst))
             #expect(cards[1].appliedRate.hasPrefix(expectedSecond))
-            #expect(cards.map(\.appliedRateAmount) == [expectedFirst, expectedSecond])
-            #expect(OverviewFormatting.displayedCurrencyValue(firstRate, currencyCode: "EUR", locale: locale) == 1)
+            #expect(breakdown.shiftBreakdowns.map(\.basePay) == [firstRate, secondRate])
         }
     }
 
@@ -939,12 +923,9 @@ struct OverviewViewControllerTests {
         window.layoutIfNeeded()
         let root = try requireRootView(controller)
         let hero: UILabel = try requireView(identifier: "overview.expectedGross.amount", in: root)
-        let exact: UILabel = try requireView(identifier: "overview.receipt.precision.exact", in: root)
         let note: UILabel = try requireView(identifier: "overview.receipt.precision", in: root)
         #expect(hero.text == OverviewFormatting.heroAmount(rate, currencyCode: "EUR", locale: locale))
         #expect(!isEffectivelyHidden(note))
-        #expect(exact.text == OverviewFormatting.exactCurrency(rate, currencyCode: "EUR", locale: locale))
-        #expect(exact.text != OverviewFormatting.currency(.zero, currencyCode: "EUR", locale: locale))
         #expect(try requireContent(viewModel.state).expectedBreakdown?.expectedGross == rate)
         #expect(shiftCardIdentifiers(in: root) == [shift.id])
         let previous: UIButton = try requireView(identifier: "overview.period.previous", in: root)
@@ -961,9 +942,8 @@ struct OverviewViewControllerTests {
         #expect(requestedPeriod == (try requireContent(viewModel.state)).selectedPeriod)
     }
 
-    @Test("Optional precision failure keeps valid payroll, history and paycheck navigation",
-          arguments: [1, 3])
-    func unavailablePrecisionDoesNotHideContent(_ failingCall: Int) throws {
+    @Test("Rounded display keeps valid payroll, history and paycheck navigation")
+    func roundedDisplayDoesNotHideContent() throws {
         let rate = try #require(Decimal(string: "1.004"))
         let job = try Job(
             id: testWorkTypeID, currencyCode: "EUR", timeZoneIdentifier: "Europe/Stockholm",
@@ -975,14 +955,9 @@ struct OverviewViewControllerTests {
                           makeShift(id: 3, month: 9, day: 2)]
         let now = try date(year: 2026, month: 9, day: 18, hour: 12)
         let viewModel = OverviewViewModel(job: job, loadShifts: { shifts }, currentDate: { now })
-        var calls = 0
         let controller = OverviewViewController(
             viewModel: viewModel, currencyCode: "EUR", timeZoneIdentifier: job.timeZoneIdentifier,
-            displayLocale: displayLocale,
-            displayedCurrencyValue: { amount, code, locale in
-                calls += 1
-                return calls == failingCall ? nil : OverviewFormatting.displayedCurrencyValue(amount, currencyCode: code, locale: locale)
-            }
+            displayLocale: displayLocale
         )
         controller.traitOverrides.preferredContentSizeCategory = .large
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
@@ -995,9 +970,9 @@ struct OverviewViewControllerTests {
         let note: UILabel = try requireView(identifier: "overview.receipt.precision", in: root)
         let error: UILabel = try requireView(identifier: "overview.error.title", in: root)
         let count: UILabel = try requireView(identifier: "overview.shiftCount.value", in: root)
-        #expect(hero.text == "2.01")
+        #expect(hero.text == "≈2.01")
         #expect(!isEffectivelyHidden(hero))
-        #expect(isEffectivelyHidden(note))
+        #expect(!isEffectivelyHidden(note))
         #expect(isEffectivelyHidden(error))
         #expect(count.text == "3")
         #expect(shiftCardIdentifiers(in: root) == shifts.reversed().map(\.id))
@@ -1009,7 +984,7 @@ struct OverviewViewControllerTests {
         #expect(requestedPeriod == (try requireContent(viewModel.state)).selectedPeriod)
         let previous: UIButton = try requireView(identifier: "overview.period.previous", in: root)
         previous.sendActions(for: .touchUpInside)
-        #expect(hero.text == "1.00")
+        #expect(hero.text == "≈1")
         #expect(shiftCardIdentifiers(in: root) == shifts.reversed().map(\.id))
     }
 
@@ -1055,7 +1030,7 @@ struct OverviewViewControllerTests {
             field.trailingAnchor.constraint(equalTo: host.view.trailingAnchor, constant: -40),
             field.topAnchor.constraint(equalTo: host.view.topAnchor, constant: 80)
         ])
-        field.update(label: OverviewStrings.exactContribution, value: "€1.004", identifier: "exact")
+        field.update(label: PaycheckResultStrings.shiftExpected, value: "€1.004", identifier: "exact")
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 667))
         window.rootViewController = host
         window.isHidden = false
@@ -1078,8 +1053,7 @@ struct OverviewViewControllerTests {
           arguments: ["en_US", "ru_RU"])
     func receiptRateReflowsWithoutSplittingUnit(_ localeIdentifier: String) throws {
         let exactRate = try #require(Decimal(string: "1.004"))
-        let amount = try #require(OverviewFormatting.exactCurrency(
-            exactRate, currencyCode: "EUR", locale: Locale(identifier: localeIdentifier)))
+        let amount = OverviewFormatting.currency(exactRate, currencyCode: "EUR", locale: Locale(identifier: localeIdentifier))
         let fullRate = amount + " / " + PaycheckResultStrings.rateShift
         let wrappedRate = amount + "\n/\u{00a0}" + PaycheckResultStrings.rateShift
         let host = UIViewController()
@@ -1329,10 +1303,10 @@ struct OverviewViewControllerTests {
                 ? card.appliedRate.replacingOccurrences(of: " / ", with: "\n/\u{00a0}") : card.appliedRate
             #expect(rate.text == expectedRate)
             #expect(rate.text?.contains(unit) == true)
-            #expect(rate.text?.contains(try #require(OverviewFormatting.exactCurrency(exactRate, currencyCode: "EUR", locale: locale))) == true)
+            #expect(rate.text?.contains(OverviewFormatting.currency(exactRate, currencyCode: "EUR", locale: locale)) == true)
             #expect(rate.bounds.height + 0.5 >= rate.sizeThatFits(CGSize(width: rate.bounds.width, height: .greatestFiniteMagnitude)).height)
-            #expect(row.accessibilityLabel?.contains(card.appliedRate) == true)
-            #expect(row.accessibilityLabel?.contains(try #require(card.exactExpectedAmount)) == true)
+            #expect(row.accessibilityLabel?.contains(card.appliedRateAccessibilityText ?? card.appliedRate) == true)
+            #expect(row.accessibilityLabel?.contains(NSDecimalNumber(decimal: exactRate).stringValue) == false)
             #expect(row.accessibilityLabel?.components(separatedBy: PaycheckResultStrings.paidTime).count == 2)
             for removed in ["endpoints", "detail.paidTime", "detail.payBasis"] {
                 #expect(descendant(identifier: "\(prefix).\(removed)", in: row) == nil)
@@ -2622,7 +2596,7 @@ struct OverviewViewControllerTests {
             for (index, card) in cards.enumerated() {
                 #expect(card.isAccessibilityElement)
                 #expect(card.accessibilityIdentifier == "overview.shift.\(shifts[index].id.uuidString)")
-                #expect(card.accessibilityLabel?.contains(OverviewStrings.exactContribution) == false)
+                #expect(card.accessibilityLabel?.contains("Exact contribution") == false)
                 #expect(card.accessibilityLabel?.contains(PaycheckResultStrings.shiftExpected) == true)
                 #expect(card.bounds.width > 0)
                 #expect(card.bounds.height >= 92)
@@ -3709,13 +3683,13 @@ struct OverviewViewControllerTests {
                     endDate: nil
                 ),
                 expectedAmount: expectedAmounts.indices.contains(index) ? expectedAmounts[index] : expectedAmount,
-                exactExpectedAmount: nil,
+                expectedAmountAccessibilityText: nil,
                 paidDuration: "8h",
                 workTypeName: "Day",
                 unpaidBreak: nil,
                 unpaidBreakTimeRange: nil,
                 appliedRate: "€20 / h",
-                appliedRateAmount: "€20",
+                appliedRateAccessibilityText: nil,
                 payBasis: "Hourly",
                 isSelected: id == selectedID,
                 isExpanded: isExpanded && id == selectedID,

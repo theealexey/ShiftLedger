@@ -25,6 +25,10 @@ struct AppFlowComposition {
         try JobStorage(stack: stack).archiveJob(id: id)
     }
 
+    func restoreJob(id: UUID) throws {
+        try JobStorage(stack: stack).restoreJob(id: id)
+    }
+
     func makeArchivedJobHistory(id: UUID) throws -> ArchivedJobHistoryViewController {
         ArchivedJobHistoryViewController(content: try ArchivedJobHistoryAssembly.load(id: id, stack: stack))
     }

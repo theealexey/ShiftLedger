@@ -399,20 +399,20 @@ struct PaycheckResultFormattingTests {
         #expect(displayedAmount(model.actualAmount.text) == 35)
         #expect(displayedAmount(model.differenceAmount.text) == 5)
         #expect(model.differenceAmount.text.hasPrefix("+"))
-        #expect(!model.expectedAmount.needsExactDetail && !model.differenceAmount.needsExactDetail)
+        #expect(!model.expectedAmount.isAdjusted && !model.differenceAmount.isAdjusted)
         #expect(model.approximationNote == nil)
     }
 
     @Test("Exactly one minor unit is displayed as an exact, ordinary difference",
-          arguments: [("JPY", "1"), ("EUR", "0.01"), ("SEK", "0.01"), ("KWD", "0.001")])
+          arguments: [("JPY", "1"), ("EUR", "0.01"), ("SEK", "0.01"), ("KWD", "0.01")])
     func oneMinorUnit(code: String, unit: String) throws {
         let model = try result(rows: ["0"], actual: unit, currencyCode: code)
-        #expect(!model.differenceAmount.needsExactDetail)
+        #expect(!model.differenceAmount.isAdjusted)
         #expect(model.differenceAmount.text.hasPrefix("+"))
         #expect(try displayedAmount(model.differenceAmount.text) == decimal(unit))
     }
 
-    @Test("Sub-minor differences have a localized bound, accessible direction and full exact value",
+    @Test("Sub-minor differences have a localized bound, accessible direction without leaking the underlying precision",
           arguments: ["en_US", "ru_RU"])
     func tinyDifferencePresentation(_ identifier: String) throws {
         let displayLocale = Locale(identifier: identifier)
@@ -432,9 +432,9 @@ struct PaycheckResultFormattingTests {
         #expect(negative.differenceAmount.accessibilityText.contains(threshold))
         #expect(positive.differenceAmount.isBound && negative.differenceAmount.isBound)
         #expect(zero.differenceAmount.text.contains("<") == false)
-        #expect(zero.differenceAmount.needsExactDetail == false)
-        #expect(positive.differenceAmount.exact == (identifier == "ru_RU" ? "+0,002 SEK" : "+0.002 SEK"))
-        #expect(negative.differenceAmount.exact == (identifier == "ru_RU" ? "-0,002 SEK" : "-0.002 SEK"))
+        #expect(zero.differenceAmount.isAdjusted == false)
+        #expect(!positive.differenceAmount.accessibilityText.contains("002"))
+        #expect(!negative.differenceAmount.accessibilityText.contains("002"))
     }
 
     @Test("Approximate rows and totals can differ while their exact values reconcile",
@@ -450,7 +450,7 @@ struct PaycheckResultFormattingTests {
     func roundedSummaryPreservesExactEvidence(rows: [String], actual: String, display: String) throws {
         let model = try result(rows: rows, actual: actual)
         #expect(try displayedAmount(model.expectedAmount.text) == decimal(display))
-        #expect(model.breakdownRows.allSatisfy { $0.amount.needsExactDetail }
+        #expect(model.breakdownRows.allSatisfy { $0.amount.isAdjusted }
             || rows.contains("10"))
         #expect(model.approximationNote != nil || model.expectedAmount.isBound)
         let expected = try rows.map(decimal).reduce(.zero, +)
@@ -466,7 +466,7 @@ struct PaycheckResultFormattingTests {
         #expect(model.expectedAmount.text.hasPrefix("≈"))
         #expect(displayedAmount(model.expectedAmount.text) == 3)
         #expect(model.differenceAmount.text.hasPrefix("+<"))
-        #expect(model.differenceAmount.exact == "+0.2 JPY")
+        #expect(model.differenceAmount.isBound)
     }
 
     @Test("Exact rate and contribution preserve hourly and fixed-shift arithmetic",
@@ -483,13 +483,12 @@ struct PaycheckResultFormattingTests {
         )
         let row = try #require(model.breakdownRows.first)
         #expect(row.rate.text.hasPrefix("≈"))
-        #expect(row.rate.exact.hasSuffix(basis == .hourly
+        #expect(row.rate.text.hasSuffix(basis == .hourly
             ? PaycheckResultStrings.rateHour : PaycheckResultStrings.rateShift))
-        let exactRate = try #require(displayedAmount(row.rate.exact.components(separatedBy: " / ")[0]))
-        #expect(exactRate == rate)
-        #expect(try exactAmount(row.amount.exact) == (basis == .hourly ? exactRate * 8 : exactRate))
+        #expect(source.expected.shiftBreakdowns.first?.appliedPayRate.amount == rate)
+        #expect(source.expected.shiftBreakdowns.first?.basePay == (basis == .hourly ? rate * 8 : rate))
         #expect(row.duration == PaycheckResultFormatting.paidDuration(8 * 3_600))
-        try expectExact(model, comparison: source, displayLocale: locale)
+        expectSourceArithmetic(source)
     }
 
     @Test("Scheduled empty breakdown preserves zero and shows a nonzero bound for fractional actual")
@@ -510,9 +509,9 @@ struct PaycheckResultFormattingTests {
         )
         #expect(model.breakdownRows.isEmpty)
         #expect(model.emptyBreakdownMessage == PaycheckResultStrings.breakdownEmpty)
-        #expect(!model.expectedAmount.needsExactDetail)
+        #expect(!model.expectedAmount.isAdjusted)
         #expect(model.actualAmount.isBound && model.differenceAmount.isBound)
-        try expectExact(model, comparison: source, displayLocale: locale)
+        expectSourceArithmetic(source)
     }
 
     @Test("Long fractional amounts preserve all original digits and leave Domain values unchanged",
@@ -530,18 +529,21 @@ struct PaycheckResultFormattingTests {
         #expect(model.differenceAmount.text.hasPrefix("+<"))
         #expect(model.differenceAmount.text.count < 14)
         #expect(source.expected.expectedGross == expected && source.actualGross.amount == actual)
-        try expectExact(model, comparison: source, displayLocale: locale)
+        expectSourceArithmetic(source)
     }
 
     @Test("Extreme Decimal magnitude and very small scale retain original evidence",
           arguments: ["1e100", "12345678901234567890123456789012345678", "1e-40"])
     func extremeMagnitudeRemainsExact(_ value: String) throws {
         let model = try result(rows: [value], actual: "0")
-        #expect(model.expectedAmount.text.count < 20)
-        #expect(model.differenceAmount.text.count < 20)
-        #expect(model.expectedAmount.needsExactDetail && model.differenceAmount.needsExactDetail)
-        #expect(try exactAmount(model.expectedAmount.exact) == decimal(value))
-        #expect(try exactAmount(model.differenceAmount.exact) == -decimal(value))
+        let exact = try decimal(value)
+        if exact < 0.01 {
+            #expect(model.expectedAmount.isBound && model.differenceAmount.isBound)
+        } else {
+            #expect(displayedAmount(model.expectedAmount.text) == exact)
+            #expect(displayedAmount(model.differenceAmount.text) == -exact)
+            #expect(!model.expectedAmount.isAdjusted)
+        }
     }
 
     private func result(
@@ -554,31 +556,15 @@ struct PaycheckResultFormattingTests {
         let model = PaycheckResultFormatting.renderModel(
             comparison: source, currencyCode: currencyCode, timeZoneIdentifier: "UTC", workTypes: [], locale: displayLocale
         )
-        try expectExact(model, comparison: source, displayLocale: displayLocale)
+        expectSourceArithmetic(source)
         return model
     }
 
-    private func expectExact(_ model: PaycheckResultView.RenderModel, comparison: PaycheckComparison,
-                             displayLocale: Locale) throws {
-        let expected = try exactAmount(model.expectedAmount.exact, locale: displayLocale)
-        let actual = try exactAmount(model.actualAmount.exact, locale: displayLocale)
-        let difference = try exactAmount(model.differenceAmount.exact, locale: displayLocale)
-        let rows = try model.breakdownRows.map { try exactAmount($0.amount.exact, locale: displayLocale) }
-        #expect(expected == comparison.expected.expectedGross)
-        #expect(actual == comparison.actualGross.amount)
-        #expect(difference == comparison.difference)
-        #expect(rows == comparison.expected.shiftBreakdowns.map(\.basePay))
+    private func expectSourceArithmetic(_ comparison: PaycheckComparison) {
+        let expected = comparison.expected.expectedGross
+        let rows = comparison.expected.shiftBreakdowns.map(\.basePay)
         #expect(rows.reduce(.zero, +) == expected)
-        #expect(actual - expected == difference)
-        for (breakdown, row) in zip(comparison.expected.shiftBreakdowns, model.breakdownRows) {
-            let amount = try #require(row.rate.exact.components(separatedBy: " / ").first)
-            #expect(try exactAmount(amount, locale: displayLocale) == breakdown.appliedPayRate.amount)
-        }
-    }
-
-    private func exactAmount(_ text: String, locale: Locale? = nil) throws -> Decimal {
-        let number = try #require(text.split(separator: " ").first)
-        return try #require(Decimal(string: String(number), locale: locale ?? self.locale))
+        #expect(comparison.actualGross.amount - expected == comparison.difference)
     }
 
     private func displayedAmount(_ text: String) -> Decimal? {

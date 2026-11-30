@@ -1,10 +1,6 @@
 import UIKit
 
 final class OverviewView: UIView, UIScrollViewDelegate {
-    struct PrecisionExplanation: Equatable {
-        let exactTotal: String
-        let displayedTotal: String
-    }
     struct PeriodItem: Equatable {
         let period: PayCalculationPeriod
         let title: String
@@ -17,13 +13,13 @@ final class OverviewView: UIView, UIScrollViewDelegate {
         let timeRange: String
         let endpoints: OverviewFormatting.ShiftEndpoints
         let expectedAmount: String
-        let exactExpectedAmount: String?
+        let expectedAmountAccessibilityText: String?
         let paidDuration: String
         let workTypeName: String
         let unpaidBreak: String?
         let unpaidBreakTimeRange: String?
         let appliedRate: String
-        let appliedRateAmount: String
+        let appliedRateAccessibilityText: String?
         let payBasis: String
         var isSelected: Bool
         var isExpanded: Bool
@@ -55,9 +51,6 @@ final class OverviewView: UIView, UIScrollViewDelegate {
     private let perShiftTimeLabel = UILabel()
     private let perShiftHeading = UIStackView()
     private let precisionLabel = UILabel()
-    private let precisionStack = UIStackView()
-    private let exactTotalField = OverviewReceiptFieldView()
-    private let displayedTotalField = OverviewReceiptFieldView()
     private let historyScopeLabel = UILabel()
 
     private let periodRailContainer = UIStackView()
@@ -136,7 +129,8 @@ final class OverviewView: UIView, UIScrollViewDelegate {
         expectedGross: String,
         expectedGrossContext: String,
         amountLocale: Locale = .current,
-        precisionExplanation: PrecisionExplanation? = nil,
+        showRoundingExplanation: Bool = false,
+        expectedGrossAccessibilityText: String? = nil,
         period: String,
         periodTime: String? = nil,
         periodAccessibilityLabel: String? = nil,
@@ -158,19 +152,13 @@ final class OverviewView: UIView, UIScrollViewDelegate {
         expectedGrossAmountLabel.numberOfLines = 1
         expectedGrossAmountLabel.textAlignment = .natural
         updateGrossAmountFont()
-        expectedGrossAmountLabel.accessibilityLabel = "\(expectedGrossContext), \(expectedGross)"
+        expectedGrossAmountLabel.accessibilityLabel = "\(expectedGrossContext), \(expectedGrossAccessibilityText ?? expectedGross)"
         expectedGrossLabel.text = expectedGrossContext
-        precisionLabel.text = OverviewStrings.roundedForDisplay
-        precisionStack.isHidden = precisionExplanation == nil
-        if let precisionExplanation {
-            exactTotalField.update(label: OverviewStrings.exactTotal, value: precisionExplanation.exactTotal,
-                                   identifier: "overview.receipt.precision.exact")
-            displayedTotalField.update(label: OverviewStrings.displayedTotal, value: precisionExplanation.displayedTotal,
-                                       identifier: "overview.receipt.precision.displayed")
-        }
-        contentCard.accessibilityElements = precisionExplanation == nil
-            ? [expectedGrossAmountLabel]
-            : [expectedGrossAmountLabel, exactTotalField, displayedTotalField, precisionLabel]
+        precisionLabel.text = PaycheckResultStrings.approximationNote
+        precisionLabel.isHidden = !showRoundingExplanation
+        contentCard.accessibilityElements = showRoundingExplanation
+            ? [expectedGrossAmountLabel, precisionLabel]
+            : [expectedGrossAmountLabel]
         periodLabel.text = period
         periodLabel.accessibilityLabel = period
         perShiftPeriodLabel.text = period
@@ -420,14 +408,6 @@ final class OverviewView: UIView, UIScrollViewDelegate {
             for: .monospacedSystemFont(ofSize: 12, weight: .regular)
         ), color: ShiftLedgerColors.textSecondary)
         precisionLabel.accessibilityIdentifier = "overview.receipt.precision"
-        precisionStack.axis = .vertical
-        precisionStack.spacing = 8
-        [exactTotalField, displayedTotalField, precisionLabel].forEach(precisionStack.addArrangedSubview)
-        exactTotalField.isAccessibilityElement = true
-        displayedTotalField.isAccessibilityElement = true
-        exactTotalField.accessibilityIdentifier = "overview.receipt.precision.exactField"
-        displayedTotalField.accessibilityIdentifier = "overview.receipt.precision.displayedField"
-
         navigationStack.axis = .horizontal
         navigationStack.alignment = .center
         navigationStack.distribution = .fill
@@ -579,7 +559,7 @@ final class OverviewView: UIView, UIScrollViewDelegate {
         periodRailScrollView.addSubview(periodRailStack)
 
         contentCard.addSubview(contentStack)
-        [expectedGrossLabel, expectedGrossAmountLabel, precisionStack]
+        [expectedGrossLabel, expectedGrossAmountLabel, precisionLabel]
             .forEach(contentStack.addArrangedSubview)
         [shiftCountLabel, shiftCountValueLabel].forEach(shiftCountStack.addArrangedSubview)
 

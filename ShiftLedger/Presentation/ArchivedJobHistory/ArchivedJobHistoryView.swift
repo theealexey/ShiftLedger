@@ -6,10 +6,13 @@ struct ArchivedJobHistoryContent: Equatable {
         let title: String
         let detail: String
         let contribution: Decimal
+        let accessibilityDetail: String
     }
     let identity: JobSelectionItem
     let total: Decimal
     let totalText: String
+    let totalAccessibilityText: String
+    let showsRoundingExplanation: Bool
     let rows: [Row]
 }
 
@@ -36,7 +39,7 @@ final class ArchivedJobHistoryView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
-    func cell(title: String, detail: String, identifier: String) -> UITableViewCell {
+    func cell(title: String, detail: String, identifier: String, accessibilityDetail: String? = nil) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "History")
             ?? UITableViewCell(style: .subtitle, reuseIdentifier: "History")
         var content = UIListContentConfiguration.subtitleCell()
@@ -53,7 +56,7 @@ final class ArchivedJobHistoryView: UIView {
         cell.accessibilityIdentifier = identifier
         cell.isAccessibilityElement = true
         cell.accessibilityLabel = title
-        cell.accessibilityValue = detail
+        cell.accessibilityValue = accessibilityDetail ?? detail
         cell.accessibilityTraits = .staticText
         return cell
     }

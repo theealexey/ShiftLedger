@@ -50,15 +50,7 @@ enum OverviewFormatting {
     }
 
     static func heroAmount(_ amount: Decimal, currencyCode: String, locale: Locale) -> String {
-        let formatter = NumberFormatter()
-        formatter.locale = locale
-        formatter.numberStyle = .currency
-        formatter.currencyCode = currencyCode
-        formatter.positivePrefix = ""
-        formatter.positiveSuffix = ""
-        formatter.negativePrefix = formatter.minusSign
-        formatter.negativeSuffix = ""
-        return formatter.string(from: NSDecimalNumber(decimal: amount)) ?? amount.description
+        MonetaryPresentation(currencyCode: currencyCode, locale: locale).amount(amount, includesCurrency: false).text
     }
 
     static func compactScheduledPeriod(
@@ -107,67 +99,8 @@ enum OverviewFormatting {
         return formatter.string(from: shift.start)
     }
 
-    static func currency(
-        _ amount: Decimal,
-        currencyCode: String,
-        locale: Locale
-    ) -> String {
-        guard let digits = currencyFractionDigits(currencyCode: currencyCode, locale: locale) else {
-            return amount.description
-        }
-        return amount.formatted(
-            .currency(code: currencyCode)
-                .precision(.fractionLength(digits))
-                .rounded(rule: .toNearestOrEven)
-                .locale(locale)
-        )
-    }
-
-    static func exactCurrency(
-        _ amount: Decimal,
-        currencyCode: String,
-        locale: Locale
-    ) -> String? {
-        let formatter = NumberFormatter()
-        formatter.locale = locale
-        formatter.numberStyle = .currency
-        formatter.currencyCode = currencyCode
-        guard !amount.isNaN else { return formatter.string(from: NSDecimalNumber.notANumber) }
-
-        let minimumDigits = formatter.minimumFractionDigits
-        // Decimal's exponent describes scale, which can exceed the number of significant digits.
-        let scale = max(minimumDigits, -Int(amount.exponent))
-        return amount.formatted(
-            .currency(code: currencyCode)
-                .precision(.fractionLength(minimumDigits...scale))
-                .locale(locale)
-        )
-    }
-
-    /// The numeric value represented by `currency`, without parsing localized text.
-    /// Both paths use the currency's fraction digits and ties-to-even rounding.
-    static func displayedCurrencyValue(_ amount: Decimal, currencyCode: String, locale: Locale) -> Decimal? {
-        guard !amount.isNaN,
-              let digits = currencyFractionDigits(currencyCode: currencyCode, locale: locale) else {
-            return nil
-        }
-        var source = amount
-        var rounded = Decimal.zero
-        NSDecimalRound(&rounded, &source, digits, .bankers)
-        return rounded.isNaN ? nil : rounded
-    }
-
-    private static func currencyFractionDigits(currencyCode: String, locale: Locale) -> Int? {
-        guard Locale.Currency(currencyCode).isISOCurrency else { return nil }
-        let formatter = NumberFormatter()
-        formatter.locale = locale
-        formatter.numberStyle = .currency
-        formatter.currencyCode = currencyCode
-        let digits = formatter.maximumFractionDigits
-        guard (0...38).contains(digits), formatter.minimumFractionDigits == digits,
-              formatter.roundingMode == .halfEven,
-              formatter.roundingIncrement?.decimalValue == .zero else { return nil }
-        return digits
+    static func currency(_ amount: Decimal, currencyCode: String, locale: Locale) -> String {
+        MonetaryPresentation(currencyCode: currencyCode, locale: locale).amount(amount).text
     }
 
     static func scheduledPeriod(
@@ -408,17 +341,6 @@ enum OverviewFormatting {
             ? .long : .none
         formatter.timeStyle = .short
         return formatter.string(from: unpaidBreak.start, to: unpaidBreak.end)
-    }
-
-    static func rate(
-        amount: Decimal,
-        basis: BasePayBasis,
-        currencyCode: String,
-        locale: Locale
-    ) -> String? {
-        guard let formatted = exactCurrency(amount, currencyCode: currencyCode, locale: locale) else { return nil }
-        let unit = basis == .hourly ? PaycheckResultStrings.rateHour : PaycheckResultStrings.rateShift
-        return "\(formatted) / \(unit)"
     }
 
     static func duration(_ duration: TimeInterval) -> String {

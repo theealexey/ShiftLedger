@@ -26,7 +26,8 @@ struct OverviewShiftCardMapper {
         selectedShiftID: UUID?,
         expandedShiftID: UUID?
     ) throws -> [OverviewView.ShiftCard] {
-        try shiftBreakdowns.map { shiftBreakdown in
+        let money = MonetaryPresentation(currencyCode: currencyCode, locale: displayLocale)
+        return try shiftBreakdowns.map { shiftBreakdown in
             let shift = shiftBreakdown.shift
             guard let workTypeName = workTypeNames[shift.workTypeID] else {
                 throw MappingError.missingWorkType
@@ -56,29 +57,8 @@ struct OverviewShiftCardMapper {
                 throw MappingError.invalidFormatting
             }
 
-            let expectedAmount = OverviewFormatting.currency(
-                shiftBreakdown.basePay,
-                currencyCode: currencyCode,
-                locale: displayLocale
-            )
-            guard let exactAmount = OverviewFormatting.exactCurrency(
-                shiftBreakdown.basePay,
-                currencyCode: currencyCode,
-                locale: displayLocale
-            ) else {
-                throw MappingError.invalidFormatting
-            }
-            let exactExpectedAmount = exactAmount == expectedAmount ? nil : exactAmount
-            guard let appliedRateAmount = OverviewFormatting.exactCurrency(
-                shiftBreakdown.appliedPayRate.amount,
-                currencyCode: currencyCode,
-                locale: displayLocale
-            ), let appliedRate = OverviewFormatting.rate(
-                amount: shiftBreakdown.appliedPayRate.amount,
-                basis: shiftBreakdown.basePayBasis,
-                currencyCode: currencyCode,
-                locale: displayLocale
-            ) else { throw MappingError.invalidFormatting }
+            let expectedAmount = money.amount(shiftBreakdown.basePay)
+            let appliedRate = money.amount(shiftBreakdown.appliedPayRate.amount).per(shiftBreakdown.basePayBasis)
             let paidDuration = OverviewFormatting.duration(shiftBreakdown.paidDuration)
             let unpaidBreak = shift.unpaidBreak.map {
                 OverviewFormatting.duration($0.end.timeIntervalSince($0.start))
@@ -108,7 +88,7 @@ struct OverviewShiftCardMapper {
             }
             let accessibilityLabel = [
                 accessibilityDate,
-                "\(PaycheckResultStrings.shiftExpected): \(expectedAmount)",
+                "\(PaycheckResultStrings.shiftExpected): \(expectedAmount.accessibilityText)",
                 accessibilityTimeRange,
                 "\(PaycheckResultStrings.paidTime): \(paidDuration)",
                 unpaidBreak.map { duration in
@@ -124,14 +104,14 @@ struct OverviewShiftCardMapper {
                 frontDate: heading.date,
                 timeRange: heading.time,
                 endpoints: endpoints,
-                expectedAmount: expectedAmount,
-                exactExpectedAmount: exactExpectedAmount,
+                expectedAmount: expectedAmount.text,
+                expectedAmountAccessibilityText: expectedAmount.accessibilityText,
                 paidDuration: paidDuration,
                 workTypeName: workTypeName,
                 unpaidBreak: unpaidBreak,
                 unpaidBreakTimeRange: unpaidBreakTimeRange,
-                appliedRate: appliedRate,
-                appliedRateAmount: appliedRateAmount,
+                appliedRate: appliedRate.text,
+                appliedRateAccessibilityText: appliedRate.accessibilityText,
                 payBasis: payBasis,
                 isSelected: shift.id == selectedShiftID,
                 isExpanded: shift.id == expandedShiftID,

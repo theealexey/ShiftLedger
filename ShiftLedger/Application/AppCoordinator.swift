@@ -30,12 +30,13 @@ final class AppCoordinator {
     init(
         window: UIWindow,
         resolveLaunch: @escaping @MainActor () async throws -> AppLaunchResolution,
+        appLock: AppLockController? = nil,
         makeNavigationController: @escaping @MainActor () -> UINavigationController = {
             UINavigationController()
         }
     ) {
         self.window = window
-        self.appLock = nil
+        self.appLock = appLock
         self.resolveLaunch = resolveLaunch
         self.makeNavigationController = makeNavigationController
     }
@@ -155,6 +156,30 @@ final class AppCoordinator {
                   self.isCurrentSelection(controller, in: navigationController) else { return }
             do {
                 let history = try composition.makeArchivedJobHistory(id: id)
+                history.onRestore = { [weak self, weak controller, weak navigationController, weak history] in
+                    guard let self, let controller, let navigationController, let history,
+                          case let .jobSelection(current) = self.activeFlow, current === navigationController,
+                          navigationController.topViewController === history,
+                          history.viewIfLoaded?.window != nil,
+                          self.restore(id, composition: composition, from: history) else { return }
+                    _ = navigationController.popViewController(animated: true)
+                    do {
+                        controller.reload(items: try composition.loadJobSelectionItems())
+                        if let transition = navigationController.transitionCoordinator {
+                            transition.animate(alongsideTransition: nil) { [weak controller, weak navigationController] context in
+                                guard !context.isCancelled, let controller,
+                                      navigationController?.topViewController === controller else { return }
+                                controller.view.layoutIfNeeded()
+                                controller.focusJob(id)
+                            }
+                        } else {
+                            controller.view.layoutIfNeeded()
+                            controller.focusJob(id)
+                        }
+                    } catch {
+                        controller.showArchiveCatalogFailure(message: ArchivedJobHistoryStrings.catalogFailed)
+                    }
+                }
                 navigationController.pushViewController(history, animated: true)
             } catch {
                 controller.presentSelectionError()
@@ -175,12 +200,22 @@ final class AppCoordinator {
         do {
             try composition.archiveJob(id: id)
             return true
-        } catch JobStorageError.lastActiveJob {
-            controller.presentJobArchiveMessage(JobArchiveStrings.lastActive)
         } catch {
             controller.presentJobArchiveMessage(JobArchiveStrings.failed)
         }
         return false
+    }
+
+    private func restore(_ id: UUID, composition: AppFlowComposition, from history: ArchivedJobHistoryViewController) -> Bool {
+        do {
+            try composition.restoreJob(id: id)
+        } catch JobStorageError.jobAlreadyActive {
+            // A stale history can be closed and the current catalog loaded.
+        } catch {
+            history.showRestoreFailure()
+            return false
+        }
+        return true
     }
 
     private func installMainFlow(
@@ -200,7 +235,7 @@ final class AppCoordinator {
             let items = try composition.loadJobSelectionItems()
             let active = items.filter { !$0.isArchived }
             let name = items.first(where: { $0.id == id })?.displayName ?? JobArchiveStrings.currentJob
-            return (name, active.contains(where: { $0.id == id }) && active.count > 1)
+            return (name, active.count == 1 && active.first?.id == id)
         }
         coordinator.onArchiveJob = { [weak self, weak coordinator] id, controller in
             guard let self, let coordinator,
@@ -213,6 +248,11 @@ final class AppCoordinator {
             } catch {
                 self.installJobSelection(catalog: [], composition: composition, archiveCatalogFailed: true)
             }
+        }
+        coordinator.onRestoreJob = { [weak self, weak coordinator] id, history in
+            guard let self, let coordinator,
+                  case let .main(current) = self.activeFlow, current === coordinator else { return false }
+            return self.restore(id, composition: composition, from: history)
         }
         coordinator.start()
         activeFlow = .main(coordinator)

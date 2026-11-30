@@ -35,7 +35,7 @@ struct OverviewExpandedShiftDetailsTests {
         let initial = try cards()
         #expect(initial.map(\.id) == shifts.map(\.id))
         #expect(initial.map(\.workTypeName) == ["Day shift", "Former assignment", AddShiftStrings.unnamedWorkType])
-        #expect(initial.allSatisfy { $0.exactExpectedAmount == nil })
+        #expect(initial.allSatisfy { !$0.expectedAmount.hasPrefix("≈") })
 
         model.handleShiftCardTap(with: shifts[1].id)
         #expect(try cards().filter(\.isExpanded).map(\.id) == [shifts[1].id])
@@ -48,7 +48,7 @@ struct OverviewExpandedShiftDetailsTests {
         #expect(updated.map(\.expectedAmount) == initial.map(\.expectedAmount))
     }
 
-    @Test("Expanded Work Type and full-precision amount fit at 320 pt and Accessibility XXXL")
+    @Test("Expanded Work Type and rounded amount fit at 320 pt and Accessibility XXXL")
     func expandedFieldsFitAndKeepCombinedAccessibility() throws {
         let longName = "Контроль безопасности производственного оборудования и техническое обслуживание"
         let job = try Job(currencyCode: "SEK", timeZoneIdentifier: "Europe/Stockholm",
@@ -67,12 +67,9 @@ struct OverviewExpandedShiftDetailsTests {
         }
 
         let expanded = try card(expanded: true, breakdowns: breakdown.shiftBreakdowns)
-        let exact = try #require(expanded.exactExpectedAmount)
         let engineAmount = try #require(breakdown.shiftBreakdowns.first?.basePay)
-        let canonical = NSDecimalNumber(decimal: engineAmount).stringValue
-        let localized = canonical.replacingOccurrences(of: ".", with: ",")
-        #expect(exact == "\(localized)\u{00A0}SEK")
-        #expect(expanded.expectedAmount == "1,67\u{00A0}SEK")
+        #expect(engineAmount == breakdown.expectedGross)
+        #expect(expanded.expectedAmount.filter { !$0.isWhitespace } == "≈1,67SEK")
 
         let host = UIViewController()
         host.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
@@ -93,16 +90,12 @@ struct OverviewExpandedShiftDetailsTests {
         window.layoutIfNeeded()
         let prefix = "overview.shift.\(shift.id.uuidString)"
         let name = try requireLabel("\(prefix).detail.workType", in: row)
-        let amount = try requireLabel("\(prefix).detail.exactContribution", in: row)
+        #expect(descendant("\(prefix).detail.exactContribution", in: row) == nil)
         let rate = try requireLabel("\(prefix).detail.rate", in: row)
         let edit = try #require(descendant("\(prefix).edit", in: row) as? UIButton)
         #expect(name.text == longName)
-        #expect(amount.text == exact)
-        #expect(amount.numberOfLines == 0)
-        #expect(amount.adjustsFontForContentSizeCategory)
-        #expect(!amount.adjustsFontSizeToFitWidth)
         #expect(rate.text?.contains("100") == true)
-        for label in [name, amount, rate] {
+        for label in [name, rate] {
             let frame = label.convert(label.bounds, to: row)
             #expect(isVisible(label, in: row))
             #expect(row.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame))
@@ -111,34 +104,27 @@ struct OverviewExpandedShiftDetailsTests {
             #expect(label.bounds.height + 0.5 >= fitted.height)
             #expect(!label.isAccessibilityElement)
         }
-        #expect(name.convert(name.bounds, to: row).maxY <= rate.convert(rate.bounds, to: row).minY)
-        #expect(rate.convert(rate.bounds, to: row).maxY <= amount.convert(amount.bounds, to: row).minY)
-        #expect(amount.convert(amount.bounds, to: row).maxY <= edit.convert(edit.bounds, to: row).minY)
         #expect(row.accessibilityLabel?.contains("\(AddShiftStrings.workType): \(longName)") == true)
-        let exactDescription = "\(OverviewStrings.exactContribution): \(exact)"
-        #expect(row.accessibilityLabel?.components(separatedBy: exactDescription).count == 2)
+        #expect(name.convert(name.bounds, to: row).maxY <= rate.convert(rate.bounds, to: row).minY)
+        #expect(rate.convert(rate.bounds, to: row).maxY <= edit.convert(edit.bounds, to: row).minY)
+        #expect(row.accessibilityLabel?.contains("1,67") == true)
         edit.sendActions(for: .touchUpInside)
         #expect(edited == shift.id)
 
         row.update(try card(expanded: false, breakdowns: breakdown.shiftBreakdowns),
                    showsDivider: false, onCardTapped: nil, onEditTapped: nil)
         #expect(!isVisible(name, in: row))
-        #expect(!isVisible(amount, in: row))
         #expect(row.accessibilityLabel?.contains(longName) == false)
-        #expect(row.accessibilityLabel?.components(separatedBy: exactDescription).count == 2)
 
         let ordinary = try Shift(id: shift.id, jobID: job.id, workTypeID: workType.id, start: start,
                                  end: start.addingTimeInterval(3600))
         let ordinaryBreakdown = try job.expectedGrossBreakdown(for: .perShift(shiftID: ordinary.id), from: [ordinary])
         let ordinaryCard = try card(expanded: true, breakdowns: ordinaryBreakdown.shiftBreakdowns)
-        #expect(ordinaryCard.exactExpectedAmount == nil)
         row.update(ordinaryCard, showsDivider: false, onCardTapped: nil, onEditTapped: nil)
         #expect(isVisible(name, in: row))
-        #expect(!isVisible(amount, in: row))
-        #expect(row.accessibilityLabel?.contains(OverviewStrings.exactContribution) == false)
     }
 
-    @Test("Home precision explanation keeps the exact gross and displayed zero separate")
+    @Test("Home shows a bound while the payroll calculation retains exact gross")
     func homePrecisionExplanationPreservesExactDecimal() throws {
         let locale = Locale(identifier: "en_US")
         let number = "0.000000000000000000000000000000000000000000000000000000012345"
@@ -158,23 +144,13 @@ struct OverviewExpandedShiftDetailsTests {
         window.isHidden = false
         defer { window.isHidden = true }
         window.layoutIfNeeded()
-        let exact = try requireLabel("overview.receipt.precision.exact", in: controller.view)
-        let displayed = try requireLabel("overview.receipt.precision.displayed", in: controller.view)
-        #expect(isVisible(exact, in: controller.view))
-        #expect(exact.text == "€\(number)")
-        #expect(displayed.text == "€0.00")
+        let bound = try requireLabel("overview.expectedGross.amount", in: controller.view)
+        let note = try requireLabel("overview.receipt.precision", in: controller.view)
+        #expect(bound.text == "< 0.01")
+        #expect(isVisible(note, in: controller.view))
+        #expect(descendant("overview.receipt.precision.exact", in: controller.view) == nil)
         let breakdown = try job.expectedGrossBreakdown(for: .perShift(shiftID: shift.id), from: [shift])
         #expect(breakdown.expectedGross == gross)
-    }
-
-    @Test("Exact amount detail has its own Russian and English titles",
-          arguments: [("ru", "Точная сумма"), ("en", "Exact amount")])
-    func exactAmountDetailLocalization(_ localization: (language: String, expected: String)) throws {
-        let path = try #require(Bundle(for: OverviewViewController.self)
-            .path(forResource: localization.language, ofType: "lproj"))
-        let bundle = try #require(Bundle(path: path))
-        #expect(bundle.localizedString(forKey: "overview.shift.exactAmountDetail", value: nil, table: "Localizable")
-            == localization.expected)
     }
 
     private func requireLabel(_ identifier: String, in root: UIView) throws -> UILabel {

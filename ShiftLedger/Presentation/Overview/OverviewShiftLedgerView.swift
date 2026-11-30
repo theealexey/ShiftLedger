@@ -1,6 +1,6 @@
 import UIKit
 
-/// A presentation-only list. The supplied cards already contain exact, formatted Shift contributions.
+/// A presentation-only list. The supplied cards already contain formatted Shift contributions.
 final class OverviewShiftLedgerView: UIView {
     private let rows = UIStackView()
     private var rowViews: [UUID: OverviewShiftLedgerRowView] = [:]
@@ -78,7 +78,6 @@ final class OverviewShiftLedgerRowView: UIControl {
     private let workType = OverviewReceiptFieldView()
     private let unpaidBreak = OverviewReceiptFieldView()
     private let rate = OverviewReceiptFieldView()
-    private let exactAmount = OverviewReceiptFieldView()
     fileprivate let editButton = UIButton(type: .system)
     private let editChevron = UIImageView(image: UIImage(systemName: "chevron.right"))
     private let disclosure = UIImageView(image: UIImage(systemName: "chevron.right"))
@@ -229,17 +228,10 @@ final class OverviewShiftLedgerRowView: UIControl {
                     value: card.appliedRate,
                     wrappedValue: card.appliedRate.replacingOccurrences(of: " / ", with: "\n/\u{00a0}"),
                     identifier: "\(prefix).detail.rate")
-        exactAmount.update(label: OverviewStrings.exactAmountDetail, value: card.exactExpectedAmount ?? "",
-                           identifier: "\(prefix).detail.exactContribution")
-        exactAmount.isHidden = card.exactExpectedAmount == nil
         if card.isExpanded {
             accessibilityLabel = [card.accessibilityLabel,
                                   "\(AddShiftStrings.workType): \(card.workTypeName)",
-                                  "\(PaycheckResultStrings.rate): \(card.appliedRate)"]
-                .joined(separator: ", ")
-        }
-        if let exact = card.exactExpectedAmount {
-            accessibilityLabel = [accessibilityLabel ?? "", "\(OverviewStrings.exactContribution): \(exact)"]
+                                  "\(PaycheckResultStrings.rate): \(card.appliedRateAccessibilityText ?? card.appliedRate)"]
                 .joined(separator: ", ")
         }
         details.isHidden = !card.isExpanded
@@ -285,8 +277,7 @@ final class OverviewShiftLedgerRowView: UIControl {
         details.spacing = 8
         details.isLayoutMarginsRelativeArrangement = true
         details.layoutMargins = UIEdgeInsets(top: 8, left: 12, bottom: 8, right: 0)
-        exactAmount.value.lineBreakMode = .byCharWrapping
-        [workType, unpaidBreak, rate, exactAmount].forEach(details.addArrangedSubview)
+        [workType, unpaidBreak, rate].forEach(details.addArrangedSubview)
 
         var editConfiguration = UIButton.Configuration.tinted()
         editConfiguration.title = OverviewStrings.editShift

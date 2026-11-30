@@ -48,7 +48,7 @@ final class JobSetupReviewView: UIView {
     func render(
         workTypeName: String?,
         basePayLabel: String?,
-        amountText: String?,
+        amount: MonetaryPresentation.Amount?,
         currencyCode: String,
         payPeriodLabel: String?,
         periodStartText: String?,
@@ -58,7 +58,8 @@ final class JobSetupReviewView: UIView {
     ) {
         workTypeNameRow.render(label: JobSetupReviewStrings.workTypeNameLabel, value: workTypeName ?? "")
         payRow.render(label: JobSetupReviewStrings.payLabel, value: basePayLabel ?? "")
-        amountRow.render(label: JobSetupReviewStrings.amountLabel, value: amountText ?? "")
+        amountRow.render(label: JobSetupReviewStrings.amountLabel, value: amount?.text ?? "",
+                         accessibilityValueText: amount?.accessibilityText)
         currencyRow.render(label: JobSetupReviewStrings.currencyLabel, value: currencyCode)
         payPeriodRow.render(label: JobSetupReviewStrings.payPeriodLabel, value: payPeriodLabel ?? "")
         periodStartRow.render(label: JobSetupReviewStrings.periodStartLabel, value: periodStartText ?? "")
@@ -189,9 +190,9 @@ private final class JobSetupReviewRow: UIControl {
         nil
     }
 
-    func render(label: String, value: String) {
+    func render(label: String, value: String, accessibilityValueText: String? = nil) {
         labelLabel.text = label
         valueLabel.text = value
-        accessibilityLabel = "\(label), \(value)"
+        accessibilityLabel = "\(label), \(accessibilityValueText ?? value)"
     }
 }

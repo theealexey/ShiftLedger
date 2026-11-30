@@ -170,7 +170,7 @@ struct PayRateHistoryViewModelTests {
     @Test("Russian display locale uses the canonical comma-decimal rate formatting")
     func russianDisplayLocaleUsesCanonicalRateFormatting() throws {
         let russianLocale = Locale(identifier: "ru_RU")
-        let fallback = try PayRate(id: id(1), amount: 6, effectiveFrom: nil)
+        let fallback = try PayRate(id: id(1), amount: 6.5, effectiveFrom: nil)
         let dated = try PayRate(
             id: id(2),
             amount: 12,
@@ -190,21 +190,9 @@ struct PayRateHistoryViewModelTests {
         ).rows
 
         #expect(rows.map(\.amountAndBasis) == [
-            PaycheckResultFormatting.rate(
-                amount: 12,
-                basis: .hourly,
-                currencyCode: "USD",
-                locale: russianLocale
-            ),
-            PaycheckResultFormatting.rate(
-                amount: 6,
-                basis: .hourly,
-                currencyCode: "USD",
-                locale: russianLocale
-            )
+            "12\u{00A0}$ / \(PaycheckResultStrings.rateHour)",
+            "6,50\u{00A0}$ / \(PaycheckResultStrings.rateHour)"
         ])
-        #expect(rows.allSatisfy { $0.amountAndBasis.contains(",") })
-        #expect(rows.allSatisfy { $0.amountAndBasis.contains(".") == false })
     }
 
     private func makeWorkType(

@@ -53,6 +53,123 @@ struct AppCoordinatorTests {
         #expect(navigation.topViewController is ArchivedJobHistoryViewController)
     }
 
+    @Test func restoredJobRemainsActiveWhenCatalogLoadingFails() async throws {
+        let fixture = try await JobSelectionTestStore.make()
+        defer { try? fixture.close() }
+        let target = try fixture.insertJob(index: 1, archived: true)
+        let other = try fixture.insertJob(index: 2, archived: true)
+        let id = target.id
+        let context = fixture.stack.viewContext
+        let storage = JobStorage(stack: fixture.stack)
+        let catalog = try storage.loadCatalog()
+        let composition = AppFlowComposition(stack: fixture.stack)
+        let window = makeWindow()
+        let coordinator = AppCoordinator(window: window, resolveLaunch: {
+            AppLaunchResolution(composition: composition, destination: .jobSelection(catalog))
+        })
+        defer { tearDown(window, coordinator: coordinator) }
+        coordinator.start()
+        try await waitUntil { (window.rootViewController as? UINavigationController)?.topViewController is JobSelectionViewController }
+        let navigation = try #require(window.rootViewController as? UINavigationController)
+        let selection = try #require(navigation.topViewController as? JobSelectionViewController)
+        let table = try #require(selection.view as? JobSelectionView).tableView
+        #expect(selection.tableView(table, numberOfRowsInSection: 0) == 0)
+
+        selection.onSelectArchivedJob?(id)
+        let history = try #require(navigation.topViewController as? ArchivedJobHistoryViewController)
+        try await waitUntil { history.viewIfLoaded?.window != nil }
+        let confirmedRestore = try #require(history.onRestore)
+        other.timeZoneIdentifier = "Invalid/Zone"
+        try context.save()
+
+        confirmedRestore()
+
+        #expect(!target.isArchived)
+        #expect(other.isArchived)
+        #expect(navigation.topViewController === selection)
+        #expect(selection.tableView(table, numberOfRowsInSection: 0) == 0)
+        #expect(selection.tableView(table, numberOfRowsInSection: 1) == 0)
+        #expect(selection.tableView(table, titleForFooterInSection: 0) == ArchivedJobHistoryStrings.catalogFailed)
+        #expect(selection.navigationItem.rightBarButtonItem?.accessibilityIdentifier == "jobSelection.retryCatalog")
+
+        other.timeZoneIdentifier = "Europe/Stockholm"
+        try context.save()
+        selection.onReload?()
+        #expect(selection.navigationItem.rightBarButtonItem == nil)
+        #expect(selection.tableView(table, numberOfRowsInSection: 0) == 1)
+        #expect(selection.tableView(table, numberOfRowsInSection: 1) == 1)
+
+        try storage.restoreJob(id: other.id)
+        try storage.archiveJob(id: id)
+        confirmedRestore()
+        #expect(target.isArchived)
+        #expect(!other.isArchived)
+        #expect(window.rootViewController === navigation)
+    }
+
+    @Test func archiveTabKeepsMainAndRetriesOnlyCatalogAfterRestore() async throws {
+        let fixture = try await JobSelectionTestStore.make()
+        defer { try? fixture.close() }
+        let current = try fixture.insertJob(index: 1)
+        let target = try fixture.insertJob(index: 2, archived: true)
+        let other = try fixture.insertJob(index: 3, archived: true)
+        let context = fixture.stack.viewContext
+        let storage = JobStorage(stack: fixture.stack)
+        let currentJob = try storage.load(forJobID: current.id)
+        let composition = AppFlowComposition(stack: fixture.stack)
+        let window = makeWindow()
+        let coordinator = AppCoordinator(window: window, resolveLaunch: {
+            AppLaunchResolution(composition: composition, destination: .main(currentJob))
+        })
+        defer { tearDown(window, coordinator: coordinator) }
+        coordinator.start()
+        try await waitUntil { window.rootViewController is UITabBarController }
+        let tabs = try #require(window.rootViewController as? UITabBarController)
+        let home = try #require(tabs.selectedViewController as? UINavigationController)
+        let originalHome = try #require(home.topViewController)
+        let archive = try #require(tabs.viewControllers?.compactMap { $0 as? UINavigationController }
+            .first { $0.viewControllers.first is ArchivedJobsViewController })
+        tabs.selectedViewController = archive
+        let list = try #require(archive.topViewController as? ArchivedJobsViewController)
+        let table = try #require(list.view as? JobSelectionView).tableView
+        #expect(list.tableView(table, numberOfRowsInSection: 0) == 2)
+        list.onSelectJob?(target.id)
+        let history = try #require(archive.topViewController as? ArchivedJobHistoryViewController)
+        try await waitUntil { history.viewIfLoaded?.window != nil }
+        let confirm = try #require(history.onRestore)
+
+        other.timeZoneIdentifier = "Invalid/Zone"
+        confirm()
+        #expect(target.isArchived)
+        #expect(archive.topViewController === history)
+        let failure = try #require(history.presentedViewController as? UIAlertController)
+        #expect(failure.title == ArchivedJobHistoryStrings.restoreFailed)
+        history.dismiss(animated: false)
+        try await waitUntil { history.presentedViewController == nil }
+        try context.save()
+        confirm()
+
+        #expect(!target.isArchived)
+        #expect(archive.topViewController === list)
+        #expect(tabs.selectedViewController === archive)
+        #expect(window.rootViewController === tabs)
+        #expect(home.topViewController === originalHome)
+        #expect(list.tableView(table, willSelectRowAt: IndexPath(row: 0, section: 0)) == nil)
+        let retry = IndexPath(row: 1, section: 0)
+        #expect(list.tableView(table, cellForRowAt: retry).accessibilityIdentifier == "archive.jobs.retry")
+
+        other.timeZoneIdentifier = "Europe/Stockholm"
+        try context.save()
+        list.tableView(table, didSelectRowAt: retry)
+        #expect(list.tableView(table, numberOfRowsInSection: 0) == 1)
+        let remaining = list.tableView(table, cellForRowAt: IndexPath(row: 0, section: 0))
+        #expect(remaining.accessibilityIdentifier == "jobSelection.job.\(other.id.uuidString)")
+        #expect(try storage.load(forJobID: current.id) == currentJob)
+        try storage.archiveJob(id: target.id)
+        confirm()
+        #expect(target.isArchived)
+    }
+
     @Test func archiveSwipeAndAccessibilityActionsFollowRowStatus() throws {
         let active = JobSelectionItem(id: UUID(), name: "Active", currencyCode: "EUR",
                                       timeZoneIdentifier: "Europe/Stockholm", isArchived: false)
@@ -115,7 +232,7 @@ struct AppCoordinatorTests {
         window.layoutIfNeeded()
         let details = try #require(settings.onArchiveDetails)
         #expect(try details().name == "Current job")
-        #expect(try details().canArchive)
+        #expect(try details().isLastActive == false)
         if scenario == "catalogFailure" {
             other.timeZoneIdentifier = "Invalid/Zone"
             try context.save()

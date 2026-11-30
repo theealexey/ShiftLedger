@@ -14,10 +14,29 @@ struct JobStorageTests {
         _ = try fixture.insertJob(index: 3, archived: true)
         let context = fixture.stack.viewContext
         let workType = try #require(target.workTypes?.allObjects.first as? WorkTypeEntity)
-        let rate = try #require(workType.payRates?.allObjects.first as? PayRateV7Entity)
-        rate.amount = "100.004000000000001"
-        try context.save()
+        let storage = JobStorage(stack: fixture.stack)
+        let originalWorkType = try #require(try storage.load(forJobID: targetID).soleWorkType)
         let start = Date(timeIntervalSince1970: 1_791_446_400)
+        let locale = Locale(identifier: "en_US_POSIX")
+        let input = "1.00412345678901234567890123456789"
+        let preciseRate = try #require(Decimal(string: input, locale: locale))
+        let editor = ChangePayRateViewModel(workType: originalWorkType, currencyCode: "USD",
+                                           timeZoneIdentifier: "America/New_York", decimalInputLocale: locale,
+                                           initialEffectiveDate: start) { id, rate in
+            do { return .success(try storage.addPayRate(rate, toWorkTypeID: id, inJobID: targetID)) }
+            catch { return .failure(.persistence) }
+        }
+        #expect(editor.amountText.isEmpty)
+        editor.updateAmountText(input)
+        #expect(editor.amountText == input)
+        #expect(editor.amount == preciseRate)
+        guard case let .saved(updatedJob) = editor.save() else {
+            Issue.record("Dated rate was not saved")
+            return
+        }
+        let updatedRates = try #require(updatedJob.soleWorkType?.payRates)
+        #expect(updatedRates.count == originalWorkType.payRates.count + 1)
+        #expect(originalWorkType.payRates.allSatisfy { updatedRates.contains($0) })
         let shift = try Shift(jobID: targetID, workTypeID: workType.id, start: start,
                               end: start.addingTimeInterval(3600),
                               unpaidBreak: .init(start: start.addingTimeInterval(600), end: start.addingTimeInterval(900)))
@@ -25,11 +44,12 @@ struct JobStorageTests {
         try shifts.save(shift, forJobID: targetID)
         workType.isArchived = true
         try context.save()
-        let storage = JobStorage(stack: fixture.stack)
         let before = try storage.loadCatalog()
         let financialJob = try storage.load(forJobID: targetID)
         let period = try financialJob.payCalculationPeriod(for: shift)
         let gross = try financialJob.expectedGrossBreakdown(for: period, from: [shift]).expectedGross
+        #expect(try financialJob.applicablePayRate(for: shift).amount == preciseRate)
+        #expect(gross == preciseRate)
 
         try storage.archiveJob(id: targetID)
         let saved = try storage.loadCatalog()
@@ -43,10 +63,6 @@ struct JobStorageTests {
         } catch ShiftStorageError.jobArchived(let id) {
             #expect(id == targetID)
         }
-        do {
-            try storage.archiveJob(id: remainingID)
-            Issue.record("Last active Job was archived")
-        } catch JobStorageError.lastActiveJob { }
 
         try close(fixture.stack)
         let reopened = try await CoreDataStack.load(storeURL: fixture.storeURL)
@@ -54,8 +70,37 @@ struct JobStorageTests {
         #expect(try JobStorage(stack: reopened).loadCatalog() == saved)
         #expect(try ShiftStorage(stack: reopened).loadAll(forJobID: targetID) == [shift])
         let history = try ArchivedJobHistoryAssembly.load(id: targetID, stack: reopened)
-        #expect(history.total == gross)
+        #expect(history.total == preciseRate)
+        #expect(history.totalText.hasPrefix("≈"))
+        #expect(!history.totalText.contains(input))
         #expect(history.rows.map(\.id) == [shift.id])
+        let recoveredStorage = JobStorage(stack: reopened)
+        try recoveredStorage.restoreJob(id: targetID)
+        #expect(try recoveredStorage.loadCatalog() == before)
+        let recoveredJob = try recoveredStorage.load(forJobID: targetID)
+        #expect(recoveredJob == financialJob)
+        #expect(try recoveredJob.applicablePayRate(for: shift) == financialJob.applicablePayRate(for: shift))
+        #expect(try recoveredJob.expectedGrossBreakdown(for: period, from: [shift]).expectedGross == gross)
+        #expect(try ShiftStorage(stack: reopened).loadAll(forJobID: targetID) == [shift])
+        try ShiftStorage(stack: reopened).update(shift, forJobID: targetID)
+        try close(reopened)
+
+        let restored = try await CoreDataStack.load(storeURL: fixture.storeURL)
+        defer { try? close(restored) }
+        let restoredStorage = JobStorage(stack: restored)
+        #expect(try restoredStorage.loadCatalog() == before)
+        #expect(try ShiftStorage(stack: restored).loadAll(forJobID: targetID) == [shift])
+        try restoredStorage.archiveJob(id: targetID)
+        try close(restored)
+
+        let archivedAgain = try await CoreDataStack.load(storeURL: fixture.storeURL)
+        defer { try? close(archivedAgain) }
+        #expect(try JobStorage(stack: archivedAgain).loadCatalog() == saved)
+        #expect(try ArchivedJobHistoryAssembly.load(id: targetID, stack: archivedAgain) == history)
+        let finalStorage = JobStorage(stack: archivedAgain)
+        try finalStorage.archiveJob(id: remainingID)
+        #expect(try finalStorage.loadCatalog().allSatisfy(\.isArchived))
+        #expect(try ArchivedJobHistoryAssembly.load(id: targetID, stack: archivedAgain) == history)
     }
 
     @Test(arguments: ["unknown", "duplicate", "archived", "pending", "readOnly"])
@@ -94,6 +139,47 @@ struct JobStorageTests {
         }
         let jobs = try context.fetch(NSFetchRequest<JobEntity>(entityName: "JobEntity"))
         #expect(jobs.filter(\.isArchived).count == (reason == "archived" ? 1 : 0))
+    }
+
+    @Test(arguments: ["missing", "duplicate", "active", "repeated", "pending", "readOnly"])
+    func restoreRejectsInvalidRequestsAndRollsBack(_ reason: String) async throws {
+        let fixture = try await JobSelectionTestStore.make()
+        defer { try? fixture.close() }
+        let target = try fixture.insertJob(index: 1, archived: reason != "active")
+        let id = target.id
+        let other = try fixture.insertJob(index: 2, archived: true)
+        let context = fixture.stack.viewContext
+        let storage = JobStorage(stack: fixture.stack)
+        if reason == "repeated" {
+            try storage.restoreJob(id: id)
+        } else if reason == "duplicate" {
+            other.id = id
+            try context.save()
+        } else if reason == "pending" {
+            other.name = "Unrelated edit"
+        } else if reason == "readOnly" {
+            let url = try #require(context.persistentStoreCoordinator?.persistentStores.first?.url)
+            try close(fixture.stack)
+            let coordinator = try #require(context.persistentStoreCoordinator)
+            _ = try coordinator.addPersistentStore(ofType: NSSQLiteStoreType, configurationName: nil,
+                                                   at: url, options: [NSReadOnlyPersistentStoreOption: true])
+        }
+        do {
+            try storage.restoreJob(id: reason == "missing" ? UUID() : id)
+            Issue.record("Invalid restore succeeded")
+        } catch JobStorageError.jobNotFound where reason == "missing" {
+        } catch JobStorageError.corruptedData(.duplicateJobIdentity(let duplicate)) where reason == "duplicate" {
+            #expect(duplicate == id)
+        } catch JobStorageError.jobAlreadyActive(let active) where reason == "active" || reason == "repeated" {
+            #expect(active == id)
+        } catch JobStorageError.pendingContextChanges where reason == "pending" {
+            #expect(context.hasChanges)
+            #expect(other.name == "Unrelated edit")
+        } catch JobStorageError.saveFailed where reason == "readOnly" {
+            #expect(!context.hasChanges)
+        }
+        let jobs = try context.fetch(NSFetchRequest<JobEntity>(entityName: "JobEntity"))
+        #expect(jobs.filter(\.isArchived).count == (reason == "active" || reason == "repeated" ? 1 : 2))
     }
 
     private let renameJobID = UUID(uuid: (0x79, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1))

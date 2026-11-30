@@ -65,7 +65,10 @@ final class JobSetupReviewViewController: UIViewController {
         reviewView.render(
             workTypeName: viewModel.workTypeName,
             basePayLabel: viewModel.basePayLabel,
-            amountText: viewModel.amountText,
+            amount: viewModel.amount.map {
+                MonetaryPresentation(currencyCode: viewModel.draft.currencyCode, locale: displayLocale)
+                    .amount($0, includesCurrency: false)
+            },
             currencyCode: viewModel.draft.currencyCode,
             payPeriodLabel: viewModel.payPeriodLabel,
             periodStartText: formattedPeriodStart,

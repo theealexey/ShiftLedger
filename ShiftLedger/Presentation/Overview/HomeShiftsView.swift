@@ -360,7 +360,7 @@ private final class HomeShiftButton: UIButton {
         }
         let title = endpoints.startDate ?? card.frontDate
         update(title: title, value: card.expectedAmount, details: details + metadata)
-        let amount = "\(PaycheckResultStrings.shiftExpected): \(card.expectedAmount)"
+        let amount = "\(PaycheckResultStrings.shiftExpected): \(card.expectedAmountAccessibilityText ?? card.expectedAmount)"
         let spokenDetails = details.map { $0.hasPrefix("→ ") ? String($0.dropFirst(2)) : $0 }
         accessibilityLabel = ([title] + spokenDetails + [amount] + metadata).joined(separator: ", ")
     }

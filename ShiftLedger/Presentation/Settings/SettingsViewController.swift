@@ -19,7 +19,7 @@ struct SettingsPresentation {
 final class SettingsViewController: UIViewController {
     var onManageWorkTypes: (() -> Void)?
     var onRates: (() -> Void)?
-    var onArchiveDetails: (() throws -> (name: String, canArchive: Bool))?
+    var onArchiveDetails: (() throws -> (name: String, isLastActive: Bool))?
     var onArchiveConfirmed: (() -> Void)?
     var onWillAppear: (() -> Void)?
     private let model: SettingsPresentation
@@ -65,7 +65,7 @@ final class SettingsViewController: UIViewController {
         guard presentedViewController == nil, let onArchiveDetails else { return }
         do {
             let details = try onArchiveDetails()
-            presentJobArchivePrompt(name: details.name, canArchive: details.canArchive) { [weak self] in
+            presentJobArchivePrompt(name: details.name, isLastActive: details.isLastActive) { [weak self] in
                 self?.onArchiveConfirmed?()
             }
         } catch {

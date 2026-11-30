@@ -57,22 +57,13 @@ struct PayRateHistoryViewModel {
         timeZoneIdentifier: String,
         locale: Locale
     ) -> Row {
-        let amount = PaycheckResultFormatting.currency(
-            payRate.amount,
-            currencyCode: currencyCode,
-            locale: locale
-        )
-        let amountAndBasis = PaycheckResultFormatting.rate(
-            amount: payRate.amount,
-            basis: basis,
-            currencyCode: currencyCode,
-            locale: locale
-        )
+        let amount = MonetaryPresentation(currencyCode: currencyCode, locale: locale).amount(payRate.amount)
+        let amountAndBasis = amount.per(basis).text
         let accessibleRate = switch basis {
         case .hourly:
-            PayRateHistoryStrings.accessibilityHourlyRate(amount, locale: locale)
+            PayRateHistoryStrings.accessibilityHourlyRate(amount.accessibilityText, locale: locale)
         case .fixedPerShift:
-            PayRateHistoryStrings.accessibilityPerShiftRate(amount, locale: locale)
+            PayRateHistoryStrings.accessibilityPerShiftRate(amount.accessibilityText, locale: locale)
         }
 
         guard let effectiveFrom = payRate.effectiveFrom else {

@@ -36,7 +36,8 @@ final class MainCoordinator {
     private let navigationController: UINavigationController
     private let makeNavigationController: () -> UINavigationController
     let tabBarController = UITabBarController()
-    var loadArchiveDetails: ((UUID) throws -> (name: String, canArchive: Bool))?
+    var loadArchiveDetails: ((UUID) throws -> (name: String, isLastActive: Bool))?
+    var onRestoreJob: ((UUID, ArchivedJobHistoryViewController) -> Bool)?
     var onArchiveJob: ((UUID, SettingsViewController) -> Void)?
     private var job: Job
     private let dependencies: Dependencies
@@ -172,6 +173,17 @@ final class MainCoordinator {
                   self.archiveNavigation.topViewController === controller else { return }
             do {
                 let history = try self.dependencies.makeArchivedJobHistory(id)
+                if self.onRestoreJob != nil {
+                    history.onRestore = { [weak self, weak controller, weak history] in
+                        guard let self, let controller, let history,
+                              self.archiveNavigation.topViewController === history,
+                              self.tabBarController.selectedViewController === self.archiveNavigation,
+                              history.viewIfLoaded?.window != nil,
+                              self.onRestoreJob?(id, history) == true else { return }
+                        _ = self.archiveNavigation.popViewController(animated: true)
+                        controller.onReload?()
+                    }
+                }
                 self.archiveNavigation.pushViewController(history, animated: true)
             } catch {
                 controller.presentLoadError()

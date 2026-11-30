@@ -5,7 +5,7 @@ final class JobSelectionViewController: UIViewController, UITableViewDataSource,
     var onSelectArchivedJob: ((UUID) -> Void)?
     var onReload: (() -> Void)?
     var onArchive: ((UUID) -> Void)?
-    private var catalogUnavailable = false
+    private var catalogFailureMessage: String?
     private var items: [JobSelectionItem]
     private let selectionView = JobSelectionView(supportsSwipeActions: true)
 
@@ -28,15 +28,23 @@ final class JobSelectionViewController: UIViewController, UITableViewDataSource,
 
     func reload(items: [JobSelectionItem]) {
         self.items = items
-        catalogUnavailable = false
+        catalogFailureMessage = nil
         navigationItem.rightBarButtonItem = nil
         selectionView.tableView.reloadData()
     }
 
-    func showArchiveCatalogFailure() {
+    func focusJob(_ id: UUID) {
+        guard let row = items.filter({ !$0.isArchived }).firstIndex(where: { $0.id == id }) else { return }
+        let table = selectionView.tableView
+        let path = IndexPath(row: row, section: 0)
+        table.scrollToRow(at: path, at: .none, animated: false)
+        UIAccessibility.post(notification: .layoutChanged, argument: table.cellForRow(at: path))
+    }
+
+    func showArchiveCatalogFailure(message: String = JobArchiveStrings.catalogFailed) {
         loadViewIfNeeded()
         items = []
-        catalogUnavailable = true
+        catalogFailureMessage = message
         selectionView.tableView.reloadData()
         let retry = UIBarButtonItem(title: JobSelectionStrings.retry, primaryAction: UIAction { [weak self] _ in
             self?.onReload?()
@@ -67,7 +75,7 @@ final class JobSelectionViewController: UIViewController, UITableViewDataSource,
 
     func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         guard section == 0 else { return nil }
-        if catalogUnavailable { return JobArchiveStrings.catalogFailed }
+        if let catalogFailureMessage { return catalogFailureMessage }
         return rows(in: 0).isEmpty ? JobSelectionStrings.noActive : nil
     }
 
@@ -104,7 +112,7 @@ final class JobSelectionViewController: UIViewController, UITableViewDataSource,
     private func requestArchive(id: UUID) -> Bool {
         guard let item = items.first(where: { $0.id == id && !$0.isArchived }),
               onArchive != nil else { return false }
-        return presentJobArchivePrompt(name: item.displayName, canArchive: items.lazy.filter { !$0.isArchived }.prefix(2).count == 2) {
+        return presentJobArchivePrompt(name: item.displayName, isLastActive: items.lazy.filter { !$0.isArchived }.prefix(2).count == 1) {
             [weak self] in self?.onArchive?(id)
         }
     }

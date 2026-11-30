@@ -1,7 +1,7 @@
 import UIKit
 
 final class PaycheckResultView: UIView {
-    typealias Amount = PaycheckResultFormatting.Amount
+    typealias Amount = MonetaryPresentation.Amount
 
     struct BreakdownRow {
         let workTypeName: String
@@ -47,10 +47,6 @@ final class PaycheckResultView: UIView {
 
     private let explanationLabel = UILabel()
     private let approximationLabel = UILabel()
-    private let exactAmountsButton = UIButton(type: .system)
-    private let exactSummaryStack = UIStackView()
-    private var exactBreakdownStacks: [UIStackView] = []
-    private var showsExactAmounts = false
     private let breakdownTitleLabel = UILabel()
     private let breakdownRowsStack = UIStackView()
     private let emptyBreakdownLabel = UILabel()
@@ -133,21 +129,6 @@ final class PaycheckResultView: UIView {
         approximationLabel.text = model.approximationNote
         approximationLabel.isHidden = model.approximationNote == nil
 
-        for view in exactSummaryStack.arrangedSubviews {
-            view.removeFromSuperview()
-        }
-        let exactSummary = [
-            ("expected", PaycheckResultStrings.expected, model.expectedAmount.exact),
-            ("actual", PaycheckResultStrings.actual, model.actualAmount.exact),
-            ("difference", PaycheckResultStrings.difference, model.differenceAmount.exact)
-        ]
-        for (key, title, value) in exactSummary {
-            exactSummaryStack.addArrangedSubview(makeExactField(
-                title: title, value: value, identifier: "paycheckResult.exact.\(key)"
-            ))
-        }
-
-        exactBreakdownStacks.removeAll()
         breakdownRowsStack.arrangedSubviews.forEach { row in
             breakdownRowsStack.removeArrangedSubview(row)
             row.removeFromSuperview()
@@ -156,7 +137,6 @@ final class PaycheckResultView: UIView {
             breakdownRowsStack.addArrangedSubview(makeBreakdownRow(row, index: index))
         }
 
-        setExactAmountsVisible(false)
         emptyBreakdownLabel.text = model.emptyBreakdownMessage
         emptyBreakdownLabel.isHidden = model.emptyBreakdownMessage == nil
         setNeedsLayout()
@@ -231,16 +211,6 @@ final class PaycheckResultView: UIView {
         approximationLabel.accessibilityIdentifier = "paycheckResult.approximation"
         approximationLabel.isHidden = true
 
-        exactAmountsButton.accessibilityIdentifier = "paycheckResult.exact.toggle"
-        exactSummaryStack.axis = .vertical
-        exactSummaryStack.spacing = 12
-        exactSummaryStack.backgroundColor = ShiftLedgerColors.surfacePrimary
-        exactSummaryStack.layer.cornerCurve = .continuous
-        exactSummaryStack.layer.cornerRadius = 18
-        exactSummaryStack.isLayoutMarginsRelativeArrangement = true
-        exactSummaryStack.directionalLayoutMargins = .init(top: 16, leading: 16, bottom: 16, trailing: 16)
-        setExactAmountsVisible(false)
-
         configureLabel(
             breakdownTitleLabel,
             font: ShiftLedgerTypography.headline,
@@ -280,7 +250,7 @@ final class PaycheckResultView: UIView {
         addSubview(scrollView)
         scrollView.addSubview(contentView)
         contentView.addSubview(mainStack)
-        [summaryCard, explanationLabel, approximationLabel, exactAmountsButton, exactSummaryStack,
+        [summaryCard, explanationLabel, approximationLabel,
          breakdownTitleLabel, breakdownRowsStack, emptyBreakdownLabel, doneButton]
             .forEach(mainStack.addArrangedSubview)
 
@@ -313,57 +283,11 @@ final class PaycheckResultView: UIView {
             summaryStack.trailingAnchor.constraint(equalTo: summaryCard.trailingAnchor, constant: -20),
             summaryStack.bottomAnchor.constraint(equalTo: summaryCard.bottomAnchor, constant: -20),
 
-            exactAmountsButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 50),
             doneButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 50)
         ])
     }
 
-    private func setExactAmountsVisible(_ visible: Bool) {
-        showsExactAmounts = visible
-        for stack in [exactSummaryStack] + exactBreakdownStacks {
-            stack.isHidden = !visible
-            stack.accessibilityElementsHidden = !visible
-        }
-        let title = visible ? PaycheckResultStrings.hideExactAmounts : PaycheckResultStrings.showExactAmounts
-        var configuration = UIButton.Configuration.tinted()
-        configuration.title = title
-        configuration.titleLineBreakMode = .byWordWrapping
-        configuration.image = UIImage(systemName: visible ? "chevron.up" : "chevron.down")
-        configuration.imagePlacement = .trailing
-        configuration.imagePadding = 8
-        configuration.baseForegroundColor = ShiftLedgerColors.accentPrimary
-        configuration.cornerStyle = .large
-        exactAmountsButton.configuration = configuration
-        exactAmountsButton.titleLabel?.font = ShiftLedgerTypography.button
-        exactAmountsButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        exactAmountsButton.accessibilityLabel = title
-    }
-
-    private func makeExactField(title: String, value: String, identifier: String) -> UIStackView {
-        let titleLabel = UILabel()
-        configureLabel(titleLabel, font: ShiftLedgerTypography.callout, color: ShiftLedgerColors.textSecondary)
-        titleLabel.text = title
-        let valueLabel = UILabel()
-        configureLabel(valueLabel, font: ShiftLedgerTypography.body, color: ShiftLedgerColors.textPrimary)
-        valueLabel.text = value
-        // Only the expanded evidence can contain an arbitrarily long exact digit sequence.
-        valueLabel.lineBreakMode = .byCharWrapping
-        let field = UIStackView(arrangedSubviews: [titleLabel, valueLabel])
-        field.axis = .vertical
-        field.spacing = 4
-        field.isAccessibilityElement = true
-        field.accessibilityTraits = .staticText
-        field.accessibilityIdentifier = identifier
-        field.accessibilityLabel = title
-        field.accessibilityValue = value
-        return field
-    }
-
     private func configureInteractions() {
-        exactAmountsButton.addAction(UIAction { [weak self] _ in
-            guard let self else { return }
-            self.setExactAmountsVisible(!self.showsExactAmounts)
-        }, for: .touchUpInside)
         doneButton.addAction(UIAction { [weak self] _ in
             self?.onDoneTapped?()
         }, for: .touchUpInside)
@@ -435,22 +359,6 @@ final class PaycheckResultView: UIView {
             if metricIndex < metrics.count - 1 {
                 stack.addArrangedSubview(makeSeparator())
             }
-        }
-
-        let exactMetrics = UIStackView()
-        exactMetrics.axis = .vertical
-        exactMetrics.spacing = 10
-        if row.rate.needsExactDetail {
-            exactMetrics.addArrangedSubview(makeExactField(title: PaycheckResultStrings.exactRate,
-                value: row.rate.exact, identifier: "paycheckResult.breakdown.row.\(index).exactRate"))
-        }
-        if row.amount.needsExactDetail {
-            exactMetrics.addArrangedSubview(makeExactField(title: PaycheckResultStrings.exactContribution,
-                value: row.amount.exact, identifier: "paycheckResult.breakdown.row.\(index).exactAmount"))
-        }
-        if !exactMetrics.arrangedSubviews.isEmpty {
-            stack.addArrangedSubview(exactMetrics)
-            exactBreakdownStacks.append(exactMetrics)
         }
 
         NSLayoutConstraint.activate([

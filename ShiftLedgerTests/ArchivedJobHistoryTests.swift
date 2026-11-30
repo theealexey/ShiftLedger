@@ -25,10 +25,10 @@ struct ArchivedJobHistoryTests {
         #expect(content.identity.id == id)
         #expect(content.identity.name == "  Archive  ")
         #expect(content.total == Decimal(string: "2.008"))
-        #expect(content.totalText == "2.008 EUR")
+        #expect(content.totalText == "≈€2.01")
         #expect(content.rows.map(\.contribution) == [Decimal(string: "1.004"), Decimal(string: "1.004")])
         #expect(content.rows.map(\.id) == before.reversed().map(\.id))
-        #expect(content.rows.allSatisfy { $0.detail.contains("1.004 EUR") })
+        #expect(content.rows.allSatisfy { $0.detail.contains("≈€1") && !$0.detail.contains("1.004") })
         #expect(!fixture.stack.viewContext.hasChanges)
         #expect(try ShiftStorage(stack: fixture.stack).loadAll(forJobID: b.id) == before)
         fixture.stack.viewContext.reset()
@@ -110,7 +110,7 @@ struct ArchivedJobHistoryTests {
         #expect(!fixture.stack.viewContext.hasChanges)
     }
 
-    @Test("Hourly archive uses Domain duration, breaks, overnight, DST and historical rates", arguments: ["break", "overnight", "dst", "datedRate"])
+    @Test("Hourly archive uses Domain duration, breaks, overnight, DST and historical rates", arguments: ["break", "overnight", "dst", "dstBreak", "datedRate"])
     func hourlyHistory(caseName: String) async throws {
         let fixture = try await JobSelectionTestStore.make()
         defer { close(fixture) }
@@ -134,10 +134,10 @@ struct ArchivedJobHistoryTests {
             startText = "2026-10-08T21:00:00Z"
             endText = "2026-10-09T01:00:00Z"
             expected = 40
-        case "dst":
+        case "dst", "dstBreak":
             startText = "2026-03-29T00:00:00Z"
             endText = "2026-03-29T03:00:00Z"
-            expected = 30
+            expected = caseName == "dstBreak" ? 20 : 30
         default:
             startText = "2026-10-08T08:00:00Z"
             endText = "2026-10-08T09:00:00Z"
@@ -152,9 +152,10 @@ struct ArchivedJobHistoryTests {
         }
         shift.start = try #require(parser.date(from: startText))
         shift.end = try #require(parser.date(from: endText))
-        if caseName == "break" {
+        if caseName == "break" || caseName == "dstBreak" {
+            workType.isArchived = true
             shift.unpaidBreakStart = shift.start.addingTimeInterval(1800)
-            shift.unpaidBreakEnd = shift.start.addingTimeInterval(3600)
+            shift.unpaidBreakEnd = shift.start.addingTimeInterval(caseName == "dstBreak" ? 5400 : 3600)
         }
         try fixture.stack.viewContext.save()
         let content = try ArchivedJobHistoryAssembly.load(id: job.id, stack: fixture.stack, locale: Locale(identifier: "en_US"))
@@ -162,6 +163,20 @@ struct ArchivedJobHistoryTests {
         #expect(content.rows.count == 1)
         #expect(content.rows.first?.contribution == expected)
         #expect(content.rows.first?.detail.contains(PaycheckResultStrings.rateHour) == true)
+        let row = try #require(content.rows.first)
+        if caseName == "break" {
+            #expect(row.detail.contains("\(AddShiftStrings.unpaidBreak): 30 \(PaycheckResultStrings.durationMinute)\n"))
+            #expect(row.detail.contains("10:30") && row.detail.contains("11:00"))
+        }
+        if caseName == "dstBreak" {
+            #expect(row.detail.contains("\(AddShiftStrings.unpaidBreak): 1 \(PaycheckResultStrings.durationHour)\n"))
+            #expect(row.detail.contains("1:30") && row.detail.contains("3:30"))
+            #expect(row.detail.hasPrefix(ShiftHistoryStrings.archived("Lectures") + "\n"))
+        }
+        if caseName == "overnight" {
+            #expect(row.title.contains("October 8") && row.title.contains("October 9"))
+            #expect(!row.title.contains(" г."))
+        }
         #expect(!fixture.stack.viewContext.hasChanges)
     }
 
