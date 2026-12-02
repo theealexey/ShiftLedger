@@ -144,11 +144,11 @@ struct ShiftHistoryQuery: Equatable {
         }
     }
 
-    private static func normalized(_ text: String) -> String {
+    static func normalized(_ text: String) -> String {
         text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
-    private static func matches(_ value: String, term: String, locale: Locale) -> Bool {
+    static func matches(_ value: String, term: String, locale: Locale) -> Bool {
         normalized(value).range(of: term, options: [.caseInsensitive, .diacriticInsensitive], locale: locale) != nil
     }
 

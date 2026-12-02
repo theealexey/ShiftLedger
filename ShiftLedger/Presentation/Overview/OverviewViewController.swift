@@ -74,7 +74,7 @@ final class OverviewViewController: UIViewController {
                 navigationController?.tabBarItem.title = tabTitle
             }
             overviewView.accessibilityIdentifier = archived ? "archive.shifts.screen" : "shifts.screen"
-            overviewView.showsShiftHistoryOnly = !archived
+            overviewView.showsShiftHistoryOnly = true
             viewModel.historyScope = historyScope
             viewModel.historyDisplayLocale = displayLocale
         } else {
@@ -410,7 +410,7 @@ final class OverviewViewController: UIViewController {
         let sheet = ShiftHistoryFiltersViewController(
             query: viewModel.history.query, options: viewModel.historyWorkTypes(locale: displayLocale),
             timeZone: timeZone, currency: viewModel.historyCurrencyCode, locale: displayLocale,
-            now: viewModel.historyReferenceDate
+            now: viewModel.historyReferenceDate, allowsThisMonth: historyScope != .archived
         )
         var applied = false
         sheet.onApply = { [weak self] query in

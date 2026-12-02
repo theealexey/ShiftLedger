@@ -132,7 +132,7 @@ struct AppCoordinatorTests {
         tabs.selectedViewController = archive
         let list = try #require(archive.topViewController as? ArchivedJobsViewController)
         let table = try #require(list.view as? JobSelectionView).tableView
-        #expect(list.tableView(table, numberOfRowsInSection: 1) == 2)
+        #expect(list.tableView(table, numberOfRowsInSection: 1) == 3)
         let shiftEntry = list.tableView(table, cellForRowAt: IndexPath(row: 0, section: 0))
         #expect(shiftEntry.accessibilityIdentifier == "archive.shifts.entry")
         list.onSelectJob?(target.id)
@@ -146,8 +146,10 @@ struct AppCoordinatorTests {
         #expect(archive.topViewController === history)
         let failure = try #require(history.presentedViewController as? UIAlertController)
         #expect(failure.title == ArchivedJobHistoryStrings.restoreFailed)
-        history.dismiss(animated: false)
-        try await waitUntil { history.presentedViewController == nil }
+        await withCheckedContinuation { continuation in
+            history.dismiss(animated: false) { continuation.resume() }
+        }
+        try #require(history.presentedViewController == nil)
         try context.save()
         confirm()
 
@@ -156,20 +158,139 @@ struct AppCoordinatorTests {
         #expect(tabs.selectedViewController === archive)
         #expect(window.rootViewController === tabs)
         #expect(home.topViewController === originalHome)
-        #expect(list.tableView(table, willSelectRowAt: IndexPath(row: 0, section: 1)) == nil)
-        let retry = IndexPath(row: 1, section: 1)
+        #expect(other.isArchived)
+        #expect(list.tableView(table, numberOfRowsInSection: 1) == 3)
+        let error = IndexPath(row: 1, section: 1)
+        #expect(list.tableView(table, cellForRowAt: error).accessibilityIdentifier == "archive.jobs.loadFailed")
+        #expect(list.tableView(table, willSelectRowAt: error) == nil)
+        #expect(list.tableView(table, titleForFooterInSection: 1) == nil)
+        let retry = IndexPath(row: 2, section: 1)
+        #expect(list.tableView(table, willSelectRowAt: retry) == retry)
         #expect(list.tableView(table, cellForRowAt: retry).accessibilityIdentifier == "archive.jobs.retry")
 
         other.timeZoneIdentifier = "Europe/Stockholm"
         try context.save()
         list.tableView(table, didSelectRowAt: retry)
-        #expect(list.tableView(table, numberOfRowsInSection: 1) == 1)
-        let remaining = list.tableView(table, cellForRowAt: IndexPath(row: 0, section: 1))
+        #expect(list.tableView(table, numberOfRowsInSection: 1) == 2)
+        let remaining = list.tableView(table, cellForRowAt: IndexPath(row: 1, section: 1))
         #expect(remaining.accessibilityIdentifier == "jobSelection.job.\(other.id.uuidString)")
+        #expect(!target.isArchived)
+        #expect(other.isArchived)
         #expect(try storage.load(forJobID: current.id) == currentJob)
         try storage.archiveJob(id: target.id)
         confirm()
         #expect(target.isArchived)
+    }
+
+    @Test(arguments: [false, true])
+    func archivedHistoryReevaluatesThisMonthOnActivationAndReappearance(fromMain: Bool) async throws {
+        let fixture = try await JobSelectionTestStore.make()
+        defer { try? fixture.close() }
+        let active = try fixture.insertJob(index: 1)
+        let archived = try fixture.insertJob(index: 2, archived: true)
+        let context = fixture.stack.viewContext
+        let workType = try #require(archived.workTypes?.allObjects.first as? WorkTypeEntity)
+        let rate = try #require(workType.payRates?.allObjects.first as? PayRateV7Entity)
+        rate.amount = "1.004"
+        let dates = ISO8601DateFormatter()
+        let boundary = try #require(dates.date(from: "2026-09-30T22:00:00Z"))
+        let september = boundary.addingTimeInterval(-7200)
+        let ids = [UUID(), UUID()]
+        let shiftEntity = try #require(NSEntityDescription.entity(forEntityName: "ShiftEntity", in: context))
+        for (id, start) in zip(ids, [september, boundary]) {
+            let shift = ShiftEntity(entity: shiftEntity, insertInto: context)
+            shift.id = id
+            shift.start = start
+            shift.end = start.addingTimeInterval(3600)
+            shift.job = archived
+            shift.workType = workType
+        }
+        try context.save()
+        let storage = JobStorage(stack: fixture.stack)
+        let catalog = try storage.loadCatalog()
+        let activeJob = try storage.load(forJobID: active.id)
+        var now = boundary.addingTimeInterval(-1)
+        let composition = AppFlowComposition(stack: fixture.stack, currentDate: { now })
+        let window = makeWindow()
+        let coordinator = AppCoordinator(window: window, resolveLaunch: {
+            AppLaunchResolution(composition: composition, destination: fromMain ? .main(activeJob) : .jobSelection(catalog))
+        }, makeNavigationController: { NonAnimatingNavigationController() })
+        defer { tearDown(window, coordinator: coordinator) }
+        coordinator.start()
+
+        let navigation: UINavigationController
+        if fromMain {
+            try await waitUntil { window.rootViewController is UITabBarController }
+            let tabs = try #require(window.rootViewController as? UITabBarController)
+            navigation = try #require(tabs.viewControllers?.compactMap { $0 as? UINavigationController }
+                .first { $0.viewControllers.first is ArchivedJobsViewController })
+            tabs.selectedViewController = navigation
+            let landing = try #require(navigation.topViewController as? ArchivedJobsViewController)
+            landing.onSelectJob?(archived.id)
+        } else {
+            try await waitUntil { (window.rootViewController as? UINavigationController)?.topViewController is JobSelectionViewController }
+            navigation = try #require(window.rootViewController as? UINavigationController)
+            let selection = try #require(navigation.topViewController as? JobSelectionViewController)
+            selection.onSelectArchivedJob?(archived.id)
+        }
+
+        let history = try #require(navigation.topViewController as? ArchivedJobHistoryViewController)
+        try await waitUntil { history.viewIfLoaded?.window != nil }
+        let view = try #require(history.view as? ArchivedJobHistoryView)
+        let search = try #require(view.search.onTextChanged)
+        search("Lectures")
+        let sort = try #require(view.search.onSort)
+        sort(.lowest)
+        let showFilters = try #require(view.search.onSettings)
+        showFilters()
+        let sheetNavigation = try #require(history.presentedViewController as? UINavigationController)
+        let sheet = try #require(sheetNavigation.topViewController as? ShiftHistoryFiltersViewController)
+        let apply = try #require(sheet.onApply)
+        let amount = try #require(Decimal(string: "1.004", locale: Locale(identifier: "en_US_POSIX")))
+        let zone = try #require(TimeZone(identifier: archived.timeZoneIdentifier))
+        let octoberDay = try LocalDate(date: boundary, in: zone)
+        #expect(octoberDay == (try LocalDate(year: 2026, month: 10, day: 1)))
+        let table = view.tableView
+        let totalRow = IndexPath(row: 1, section: 0)
+        let total = history.tableView(table, cellForRowAt: totalRow).accessibilityValue
+        let accessories = try #require(view.search.rightView)
+        let options: UIButton = try requireView("shiftHistory.searchOptions", in: accessories)
+
+        func expectOnly(_ id: UUID, _ event: String) throws {
+            try #require(history.tableView(table, numberOfRowsInSection: 1) == 1)
+            let index = IndexPath(row: 0, section: 1)
+            #expect(history.tableView(table, cellForRowAt: index).accessibilityIdentifier == "archive.history.shift.\(id.uuidString)", "\(event)")
+            #expect(history.tableView(table, cellForRowAt: totalRow).accessibilityValue == total)
+            #expect(history.content.total == amount * 2)
+            #expect(view.search.text == "Lectures")
+            #expect(options.accessibilityValue == ShiftHistoryStrings.optionsValue(3, sort: .lowest))
+            #expect(!history.tableView(table, canEditRowAt: index))
+            #expect(history.navigationItem.rightBarButtonItem?.accessibilityIdentifier == "archive.history.restore")
+        }
+
+        #expect(apply(.init(dates: .custom(octoberDay, octoberDay), workTypeIDs: [workType.id], minimum: amount, maximum: amount)))
+        try expectOnly(ids[1], "custom date")
+        #expect(apply(.init(dates: .thisMonth, workTypeIDs: [workType.id], minimum: amount, maximum: amount)))
+        try expectOnly(ids[0], "initial month")
+        await withCheckedContinuation { continuation in
+            history.dismiss(animated: false) { continuation.resume() }
+        }
+
+        now = boundary
+        coordinator.sceneDidBecomeActive()
+        try expectOnly(ids[1], "scene activation at rollover")
+        now = boundary.addingTimeInterval(-1)
+        coordinator.sceneDidBecomeActive()
+        try expectOnly(ids[0], "scene activation after clock rollback")
+
+        history.beginAppearanceTransition(false, animated: false)
+        history.endAppearanceTransition()
+        now = boundary
+        history.beginAppearanceTransition(true, animated: false)
+        history.endAppearanceTransition()
+        #expect(navigation.topViewController === history)
+        try expectOnly(ids[1], "screen reappearance")
+        #expect(!context.hasChanges)
     }
 
     @Test func archiveSwipeAndAccessibilityActionsFollowRowStatus() throws {

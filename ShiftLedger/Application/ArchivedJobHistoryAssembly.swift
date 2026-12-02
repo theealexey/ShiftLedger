@@ -24,6 +24,7 @@ enum ArchivedJobHistoryAssembly {
         let money = MonetaryPresentation(currencyCode: job.currencyCode, locale: locale)
         var showsRoundingExplanation = false
         var total = Decimal.zero
+        var breakdowns: [ShiftPayBreakdown] = []
         let rows = try shifts.map { shift in
             let period = try job.payCalculationPeriod(for: shift)
             let expected = try job.expectedGrossBreakdown(for: period, from: [shift])
@@ -31,6 +32,7 @@ enum ArchivedJobHistoryAssembly {
                   breakdown.shift.id == shift.id, breakdown.basePay == expected.expectedGross else {
                 throw ArchivedJobHistoryError.invalidShiftBreakdown(shiftID: shift.id)
             }
+            breakdowns.append(breakdown)
             var lhs = total
             var rhs = breakdown.basePay
             guard NSDecimalAdd(&total, &lhs, &rhs, .bankers) == .noError else {
@@ -71,7 +73,10 @@ enum ArchivedJobHistoryAssembly {
             totalText: displayedTotal.text,
             totalAccessibilityText: displayedTotal.accessibilityText,
             showsRoundingExplanation: showsRoundingExplanation || displayedTotal.isAdjusted,
-            rows: rows
+            rows: rows,
+            breakdowns: breakdowns,
+            workTypeOptions: ShiftHistoryQuery.workTypeOptions(for: job, history: breakdowns, selected: [], locale: locale),
+            locale: locale
         )
     }
 }

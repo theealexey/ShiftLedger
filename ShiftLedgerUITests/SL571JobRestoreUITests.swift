@@ -15,6 +15,8 @@ final class SL571JobRestoreUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Archived Job History"].exists)
         XCTAssertTrue(app.buttons["archive.history.restore"].isHittable)
         capture("01-archive-history", in: app)
+        verifyHistorySearch(in: app)
+        XCTAssertEqual(history(in: app), original)
 
         restore(in: app, confirm: false)
         XCTAssertEqual(history(in: app), original)
@@ -33,17 +35,80 @@ final class SL571JobRestoreUITests: XCTestCase {
         let archivedList = app.tables["archive.jobs.list"]
         let archived = archivedList.cells[identifier]
         XCTAssertTrue(archived.waitForExistence(timeout: 10))
+        let catalogSearch = archivedList.textFields.matching(identifier: "archive.jobs.search").firstMatch
+        XCTAssertTrue(catalogSearch.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["shiftHistory.searchOptions"].exists)
+        XCTAssertTrue(catalogSearch.isHittable)
+        catalogSearch.tap()
+        catalogSearch.typeText("nothing-found")
+        XCTAssertTrue(archivedList.descendants(matching: .any)["archive.jobs.noMatches"].waitForExistence(timeout: 8))
+        XCTAssertTrue(archivedList.cells["archive.shifts.entry"].exists)
+        let clearCatalog = archivedList.buttons.matching(identifier: "archive.jobs.search.clear").firstMatch
+        clearCatalog.tap()
+        catalogSearch.typeText("PRIMARY JOB")
+        XCTAssertTrue(archived.waitForExistence(timeout: 8))
+        clearCatalog.tap()
+        let prefix = String(identifier.dropFirst("jobSelection.job.".count).prefix(8))
+        XCTAssertFalse(prefix.isEmpty)
+        catalogSearch.typeText(prefix)
+        app.keyboards.buttons["Search"].tap()
+        XCTAssertTrue(archived.isHittable)
+        capture("573-catalog-uuid-search", in: app)
         archived.tap()
+        XCTAssertEqual(history(in: app), original)
+        verifyHistorySearch(in: app)
         XCTAssertEqual(history(in: app), original)
         restore(in: app)
         XCTAssertTrue(archivedList.waitForExistence(timeout: 10))
         XCTAssertTrue(archived.waitForNonExistence(timeout: 10))
         XCTAssertTrue(tab.isSelected)
+        XCTAssertEqual(catalogSearch.value as? String, prefix)
 
         app.terminate()
         app.launch()
         XCTAssertTrue(list.cells[identifier].waitForExistence(timeout: 15))
         XCTAssertFalse(String(describing: list.cells[identifier].value).contains("Archived"))
+    }
+
+    @MainActor
+    func testArchiveCatalogSearchDistinguishesDuplicateAndUnnamedJobs() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["SHIFTLEDGER_UI_TEST_STORE"] = "1"
+        app.launchArguments = [
+            "-ui-testing-reset-store", "-ui-testing-seed-job-archive", "-ui-testing-archive-catalog-identities",
+            "-AppleLanguages", "(en)", "-AppleLocale", "en_US"
+        ]
+        app.launch()
+        let tab = app.tabBars.buttons["Archive"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 12))
+        tab.tap()
+        let catalog = app.tables["archive.jobs.list"]
+        let search = catalog.textFields.matching(identifier: "archive.jobs.search").firstMatch
+        XCTAssertTrue(search.isHittable)
+        search.tap()
+        search.typeText("ecole nord")
+        app.keyboards.buttons["Search"].tap()
+        let duplicates = catalog.cells.matching(NSPredicate(format: "label == %@", "École Nord"))
+        XCTAssertEqual(duplicates.count, 2)
+        let duplicateIDs = duplicates.allElementsBoundByIndex.map(\.identifier)
+        XCTAssertEqual(Set(duplicateIDs).count, 2)
+        XCTAssertTrue(catalog.cells["archive.shifts.entry"].isHittable)
+        capture("573-catalog-duplicate-names", in: app)
+        let first = try XCTUnwrap(duplicateIDs.first)
+        let clear = catalog.buttons.matching(identifier: "archive.jobs.search.clear").firstMatch
+        clear.tap()
+        search.tap()
+        search.typeText("Unnamed Job")
+        app.keyboards.buttons["Search"].tap()
+        XCTAssertTrue(catalog.cells["Unnamed Job"].exists)
+        XCTAssertEqual(duplicates.count, 0)
+        clear.tap()
+        search.tap()
+        search.typeText(String(first.dropFirst("jobSelection.job.".count)))
+        app.keyboards.buttons["Search"].tap()
+        XCTAssertEqual(duplicates.count, 1)
+        XCTAssertTrue(catalog.cells[first].isHittable)
     }
 
     @MainActor
@@ -72,6 +137,8 @@ final class SL571JobRestoreUITests: XCTestCase {
             for _ in 0..<5 where !overnight.isHittable { table.swipeUp() }
             XCTAssertTrue(overnight.isHittable)
             capture(russian ? "overnight-archive-ru-axxxl" : "overnight-archive-en", in: app)
+            XCTAssertTrue(app.buttons["shiftHistory.searchOptions"].isHittable)
+            XCTAssertTrue(app.buttons["archive.history.restore"].isHittable)
             if russian {
                 table.swipeUp(velocity: .slow)
                 capture("overnight-archive-break-ru-axxxl", in: app)
@@ -145,6 +212,74 @@ final class SL571JobRestoreUITests: XCTestCase {
         }
         app.launch()
         return app
+    }
+
+    @MainActor
+    private func verifyHistorySearch(in app: XCUIApplication) {
+        let search = app.textFields["shiftHistory.search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 8))
+        let table = app.tables["archive.history.list"]
+        let total = table.descendants(matching: .any)["archive.history.total"]
+        let before = total.value as? String
+        XCTAssertNotNil(before)
+        search.tap()
+        search.typeText("no such work type")
+        app.keyboards.buttons["Search"].tap()
+        let rows = table.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "archive.history.shift.")
+        )
+        XCTAssertEqual(rows.count, 0)
+        XCTAssertEqual(total.value as? String, before)
+        XCTAssertTrue(app.buttons["archive.history.restore"].isHittable)
+        XCTAssertFalse(app.buttons["editShift.screen"].exists)
+        capture("573-history-no-results", in: app)
+        app.buttons["shiftHistory.clearSearch"].tap()
+        XCTAssertEqual(rows.count, 2)
+
+        search.tap()
+        search.typeText("LECTURES")
+        app.keyboards.buttons["Search"].tap()
+        XCTAssertEqual(rows.count, 2)
+        app.buttons["shiftHistory.clearSearch"].tap()
+
+        let filter = openFilters(in: app)
+        XCTAssertTrue(app.buttons["shiftHistory.date.month"].exists)
+        app.buttons["shiftHistory.date.custom"].tap()
+        XCTAssertTrue(app.datePickers["shiftHistory.date.start"].exists)
+        app.buttons["shiftHistory.date.all"].tap()
+        let workType = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Lectures")).firstMatch
+        for _ in 0..<4 where !workType.isHittable { filter.swipeUp() }
+        XCTAssertTrue(workType.isHittable)
+        workType.tap()
+        let minimum = app.textFields["shiftHistory.amount.minimum"]
+        for _ in 0..<4 where !minimum.isHittable { filter.swipeUp() }
+        XCTAssertTrue(minimum.isHittable)
+        minimum.tap()
+        minimum.typeText("101")
+        app.toolbars.buttons.firstMatch.tap()
+        let apply = app.buttons["shiftHistory.apply"]
+        for _ in 0..<4 where !apply.isHittable { filter.swipeUp() }
+        apply.tap()
+        XCTAssertEqual(rows.count, 0)
+        XCTAssertEqual(total.value as? String, before)
+        capture("573-history-amount-filter", in: app)
+        let resetSheet = openFilters(in: app)
+        let reset = app.buttons["shiftHistory.resetDraft"]
+        for _ in 0..<4 where !reset.isHittable { resetSheet.swipeUp() }
+        reset.tap()
+        for _ in 0..<4 where !apply.isHittable { resetSheet.swipeUp() }
+        apply.tap()
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertEqual(total.value as? String, before)
+    }
+
+    @MainActor
+    private func openFilters(in app: XCUIApplication) -> XCUIElement {
+        app.buttons["shiftHistory.searchOptions"].tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Search settings")).firstMatch.tap()
+        let filter = app.scrollViews["shiftHistory.filterScroll"]
+        XCTAssertTrue(filter.waitForExistence(timeout: 8))
+        return filter
     }
 
     @MainActor

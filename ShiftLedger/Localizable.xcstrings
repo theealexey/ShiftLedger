@@ -328,6 +328,20 @@
         "ru" : { "stringUnit" : { "state" : "translated", "value" : "Нет архивных работ." } }
       }
     },
+    "archive.jobs.search" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Search archived jobs" } },
+        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Поиск архивных работ" } }
+      }
+    },
+    "archive.jobs.noMatches" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "No matching jobs." } },
+        "ru" : { "stringUnit" : { "state" : "translated", "value" : "Подходящих работ нет." } }
+      }
+    },
     "archive.history.empty" : {
       "extractionState" : "manual",
       "localizations" : {

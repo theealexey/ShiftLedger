@@ -158,9 +158,9 @@ struct MainCoordinatorTests {
         _ = archive.popViewController(animated: false)
         let job = JobSelectionItem(id: UUID(), name: "Other job", currencyCode: "EUR",
                                    timeZoneIdentifier: "Europe/Stockholm", isArchived: true)
-        let history = ArchivedJobHistoryViewController(content: .init(
+        let history = try ArchivedJobHistoryViewController(content: .init(
             identity: job, total: .zero, totalText: "€0", totalAccessibilityText: "€0",
-            showsRoundingExplanation: false, rows: []
+            showsRoundingExplanation: false, rows: [], breakdowns: [], workTypeOptions: [], locale: .current
         ))
         archive.pushViewController(history, animated: false)
         tabs.selectedViewController = stacks[0]

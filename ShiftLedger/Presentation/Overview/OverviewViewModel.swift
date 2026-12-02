@@ -161,23 +161,19 @@ final class OverviewViewModel {
     }
 
     private func applyHistoryQuery(_ query: ShiftHistoryQuery, now: Date) -> Bool {
-        guard let scope = historyScope, case let .content(content) = state,
+        guard historyScope != nil, case let .content(content) = state,
               let timeZone = historyTimeZone else { return false }
         let rows = scopedHistory(content)
         if query.hasSearch, historySearchDates == nil {
             historySearchDates = .init(history: content.shiftHistoryBreakdowns, timeZone: timeZone,
                                        locale: historyDisplayLocale)
         }
-        if scope == .archived {
-            history.visible = Array(rows.reversed())
-        } else {
-            guard let visible = try? query.results(
-                rows, now: now, timeZone: timeZone, workTypeNames: content.workTypeNames,
-                searchDates: historySearchDates, locale: historyDisplayLocale
-            ) else { return false }
-            history.visible = visible
-            history.query = query
-        }
+        guard let visible = try? query.results(
+            rows, now: now, timeZone: timeZone, workTypeNames: content.workTypeNames,
+            searchDates: historySearchDates, locale: historyDisplayLocale
+        ) else { return false }
+        history.visible = visible
+        history.query = query
         history.totalCount = rows.count
         if !history.visible.contains(where: { $0.shift.id == history.selectedID }) {
             history.selectedID = nil

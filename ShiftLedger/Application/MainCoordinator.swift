@@ -114,6 +114,12 @@ final class MainCoordinator {
         tabBarController.setViewControllers(tabs.map { $0.0 }, animated: false)
     }
 
+    func sceneDidBecomeActive() {
+        refreshArchiveMembership()
+        guard tabBarController.selectedViewController === archiveNavigation else { return }
+        (archiveNavigation.topViewController as? ArchivedJobHistoryViewController)?.refreshRelativeDates()
+    }
+
     func refreshArchiveMembership() {
         overviewViewController.refreshArchiveMembership()
         shiftsViewController.refreshArchiveMembership()

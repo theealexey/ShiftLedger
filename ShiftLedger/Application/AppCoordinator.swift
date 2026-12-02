@@ -42,8 +42,14 @@ final class AppCoordinator {
     }
 
     func sceneDidBecomeActive() {
-        guard case let .main(coordinator) = activeFlow else { return }
-        coordinator.refreshArchiveMembership()
+        switch activeFlow {
+        case let .main(coordinator):
+            coordinator.sceneDidBecomeActive()
+        case let .jobSelection(navigation):
+            (navigation.topViewController as? ArchivedJobHistoryViewController)?.refreshRelativeDates()
+        case .onboarding, nil:
+            break
+        }
     }
 
     func start() {

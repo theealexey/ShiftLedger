@@ -1,6 +1,8 @@
 import Foundation
 
 enum ArchivedJobHistoryStrings {
+    static var searchJobs: String { String(localized: "archive.jobs.search") }
+    static var noMatchingJobs: String { String(localized: "archive.jobs.noMatches") }
     static var restore: String { String(localized: "archive.restore.action") }
     static var restoreTitle: String { String(localized: "archive.restore.title") }
     static var catalogFailed: String { String(localized: "archive.history.restore.catalogFailed") }

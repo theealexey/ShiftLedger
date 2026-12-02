@@ -9,6 +9,7 @@ final class ShiftHistorySearchField: UISearchTextField, UITextFieldDelegate {
     private let clear = UIButton(type: .system)
     private let options = UIButton(type: .system)
     private var renderedMenu: (groups: Int, sort: ShiftHistoryQuery.Sort)?
+    private var showsOptions = true
     private let targetSize: CGFloat = 44
 
     override init(frame: CGRect) {
@@ -80,6 +81,15 @@ final class ShiftHistorySearchField: UISearchTextField, UITextFieldDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
+    func configureSearchOnly(label: String, identifier: String) {
+        showsOptions = false
+        accessibilityIdentifier = identifier
+        accessibilityLabel = label
+        accessibilityHint = nil
+        clear.accessibilityIdentifier = identifier + ".clear"
+        updateAccessories()
+    }
+
     func render(_ query: ShiftHistoryQuery) {
         if text != query.searchText {
             text = query.searchText
@@ -99,7 +109,9 @@ final class ShiftHistorySearchField: UISearchTextField, UITextFieldDelegate {
     private func updateAccessories() {
         let hasText = !(text ?? "").isEmpty
         clear.isHidden = !hasText
-        accessories.frame.size = .init(width: hasText ? 2 * targetSize : targetSize, height: targetSize)
+        options.isHidden = !showsOptions
+        let width = (hasText ? targetSize : 0) + (showsOptions ? targetSize : 0)
+        accessories.frame.size = .init(width: width, height: targetSize)
         clear.frame = .init(x: 0, y: 0, width: targetSize, height: targetSize)
         options.frame = .init(x: hasText ? targetSize : 0, y: 0, width: targetSize, height: targetSize)
         setNeedsLayout()

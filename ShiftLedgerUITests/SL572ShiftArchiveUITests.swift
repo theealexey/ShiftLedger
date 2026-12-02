@@ -51,6 +51,59 @@ final class SL572ShiftArchiveUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["overview.shiftCount.label"].label, "Total")
         XCTAssertFalse(app.staticTexts["overview.receipt.historyScope"].exists)
         shot("home-archive-shortcut", app)
+        let archiveSearch = app.textFields["shiftHistory.search"]
+        XCTAssertTrue(archiveSearch.isHittable)
+        XCTAssertNotEqual(archiveSearch.value as? String, "SL-572")
+        archiveSearch.tap()
+        archiveSearch.typeText("no such work type")
+        app.keyboards.buttons["Search"].tap()
+        XCTAssertTrue(app.staticTexts["shiftHistory.noMatches"].waitForExistence(timeout: 8))
+        XCTAssertFalse(archived.exists)
+        shot("573-current-job-no-results", app)
+        app.buttons["shiftHistory.clearSearch"].tap()
+        XCTAssertTrue(archived.waitForExistence(timeout: 8))
+        for title in ["Oldest first", "Highest amount first", "Lowest amount first", "Newest first"] {
+            app.buttons["shiftHistory.searchOptions"].tap()
+            app.buttons["Sort"].tap()
+            app.buttons[title].tap()
+            XCTAssertTrue(archived.exists)
+        }
+        app.buttons["shiftHistory.searchOptions"].tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Search settings")).firstMatch.tap()
+        let filter = app.scrollViews["shiftHistory.filterScroll"]
+        XCTAssertTrue(filter.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["shiftHistory.date.month"].exists)
+        XCTAssertTrue(app.buttons["shiftHistory.date.all"].exists)
+        XCTAssertTrue(app.buttons["shiftHistory.date.custom"].exists)
+        shot("573-current-job-filter", app)
+        app.buttons["shiftHistory.cancel"].tap()
+        XCTAssertTrue(archived.isHittable)
+        app.buttons["shiftHistory.searchOptions"].tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Search settings")).firstMatch.tap()
+        XCTAssertTrue(filter.waitForExistence(timeout: 8))
+        app.buttons["shiftHistory.date.custom"].tap()
+        let sheetHeader = app.navigationBars["Filters"]
+        XCTAssertTrue(sheetHeader.isHittable)
+        let start = sheetHeader.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 420)))
+        XCTAssertTrue(filter.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(archived.isHittable)
+
+        app.buttons["shiftHistory.searchOptions"].tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Search settings")).firstMatch.tap()
+        let minimum = app.textFields["shiftHistory.amount.minimum"]
+        for _ in 0..<4 where !minimum.isHittable { filter.swipeUp() }
+        XCTAssertTrue(minimum.isHittable)
+        minimum.tap()
+        minimum.typeText("25")
+        app.toolbars.buttons.firstMatch.tap()
+        let apply = app.buttons["shiftHistory.apply"]
+        for _ in 0..<4 where !apply.isHittable { filter.swipeUp() }
+        apply.tap()
+        XCTAssertTrue(app.staticTexts["shiftHistory.noMatches"].waitForExistence(timeout: 8))
+        XCTAssertFalse(archived.exists)
+        app.buttons["shiftHistory.reset"].tap()
+        XCTAssertTrue(archived.isHittable)
         XCTAssertFalse(active.exists)
         archived.tap()
         let edit = app.buttons["overview.shift.57200000-0000-4000-8000-000000000002.edit"]

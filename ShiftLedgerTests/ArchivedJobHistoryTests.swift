@@ -42,6 +42,162 @@ struct ArchivedJobHistoryTests {
         for store in reopenedCoordinator.persistentStores { try reopenedCoordinator.remove(store) }
     }
 
+    @Test func archiveQueryUsesExactContributionAndKeepsTotal() async throws {
+        let fixture = try await JobSelectionTestStore.make()
+        defer { close(fixture) }
+        let job = try fixture.insertJob(index: 2, archived: true)
+        let workType = try #require(job.workTypes?.allObjects.first as? WorkTypeEntity)
+        let rate = try #require(workType.payRates?.allObjects.first as? PayRateV7Entity)
+        rate.amount = "1.004"
+        try insertShift(index: 1, job: job, workType: workType, context: fixture.stack.viewContext)
+        try insertShift(index: 2, job: job, workType: workType, context: fixture.stack.viewContext)
+        try fixture.stack.viewContext.save()
+        let content = try ArchivedJobHistoryAssembly.load(id: job.id, stack: fixture.stack, locale: Locale(identifier: "ru_RU"))
+        let now = try #require(content.breakdowns.first?.shift.end)
+        var model = try ArchivedJobHistoryQuery(content: content, now: now)
+        let ids = content.rows.map(\.id)
+        let bound = try #require(Decimal(string: "1.004"))
+        try model.apply(.init(minimum: bound, maximum: bound, sort: .oldest), now: now)
+        #expect(model.visible.map(\.id) == Array(ids.reversed()))
+        try model.apply(.init(minimum: bound, sort: .highest), now: now)
+        #expect(model.visible.map(\.id) == ids)
+        try model.apply(.init(maximum: bound, sort: .lowest), now: now)
+        #expect(model.visible.map(\.id) == ids)
+        let workTypeName = try #require(content.workTypeOptions.first?.name)
+        try model.apply(.init(searchText: "  \(workTypeName.uppercased())  "), now: now)
+        #expect(model.visible.map(\.id) == ids)
+        try model.apply(.init(minimum: bound + Decimal(1) / 1000), now: now)
+        #expect(model.visible.isEmpty)
+        #expect(content.total == Decimal(string: "2.008"))
+        #expect(!fixture.stack.viewContext.hasChanges)
+
+        let duplicate = ArchivedJobHistoryContent(
+            identity: content.identity, total: content.total, totalText: content.totalText,
+            totalAccessibilityText: content.totalAccessibilityText,
+            showsRoundingExplanation: content.showsRoundingExplanation,
+            rows: content.rows + content.rows, breakdowns: content.breakdowns,
+            workTypeOptions: content.workTypeOptions, locale: content.locale
+        )
+        #expect(throws: ArchivedJobHistoryQuery.SnapshotError.inconsistentRows) {
+            try ArchivedJobHistoryQuery(content: duplicate, now: now)
+        }
+    }
+
+    @Test func archiveSortDistinguishesContributionsWithSameRoundedDisplay() async throws {
+        let fixture = try await JobSelectionTestStore.make()
+        defer { close(fixture) }
+        let job = try fixture.insertJob(index: 2, archived: true)
+        let context = fixture.stack.viewContext
+        let workType = try #require(job.workTypes?.allObjects.first as? WorkTypeEntity)
+        let initial = try #require(workType.payRates?.allObjects.first as? PayRateV7Entity)
+        initial.amount = "1.004"
+        try insertShift(index: 1, job: job, workType: workType, context: context)
+        try insertShift(index: 2, job: job, workType: workType, context: context)
+        let shifts = (job.shifts?.allObjects.compactMap { $0 as? ShiftEntity } ?? []).sorted { $0.start < $1.start }
+        let older = try #require(shifts.first)
+        let newer = try #require(shifts.last)
+        let zone = try #require(TimeZone(identifier: job.timeZoneIdentifier))
+        let laterDay = try LocalDate(date: newer.start, in: zone)
+        let rateDescription = try #require(NSEntityDescription.entity(forEntityName: "PayRateEntity", in: context))
+        let laterRate = PayRateV7Entity(entity: rateDescription, insertInto: context)
+        laterRate.id = UUID()
+        laterRate.amount = "1.001"
+        laterRate.effectiveFrom = try laterDay.startOfDay(in: zone)
+        laterRate.job = job
+        laterRate.workType = workType
+        try context.save()
+
+        let locale = Locale(identifier: "en_US")
+        let content = try ArchivedJobHistoryAssembly.load(id: job.id, stack: fixture.stack, locale: locale)
+        let lower = try #require(Decimal(string: "1.001", locale: locale))
+        let higher = try #require(Decimal(string: "1.004", locale: locale))
+        let total = try #require(Decimal(string: "2.005", locale: locale))
+        let display = MonetaryPresentation(currencyCode: content.identity.currencyCode, locale: locale)
+        #expect(display.amount(lower).text == display.amount(higher).text)
+        #expect(content.rows.map(\.contribution) == [lower, higher])
+        #expect(content.total == total)
+
+        let now = newer.end
+        let newestFirst = [newer.id, older.id]
+        let oldestFirst = [older.id, newer.id]
+        var model = try ArchivedJobHistoryQuery(content: content, now: now)
+        let orders: [(ShiftHistoryQuery.Sort, [UUID])] = [
+            (.newest, newestFirst), (.oldest, oldestFirst),
+            (.highest, oldestFirst), (.lowest, newestFirst)
+        ]
+        for (sort, expected) in orders {
+            try model.apply(.init(sort: sort), now: now)
+            #expect(model.visible.map(\.id) == expected)
+        }
+        try model.apply(.init(minimum: lower, maximum: lower), now: now)
+        #expect(model.visible.map(\.id) == [newer.id])
+        try model.apply(.init(minimum: higher, maximum: higher), now: now)
+        #expect(model.visible.map(\.id) == [older.id])
+
+        let valid = ShiftHistoryQuery(dates: .custom(laterDay, laterDay), sort: .highest)
+        try model.apply(valid, now: now)
+        #expect(model.visible.map(\.id) == [newer.id])
+        let didRefresh = model.refreshRelativeDates(now: now.addingTimeInterval(31 * 86400))
+        #expect(!didRefresh)
+        #expect(throws: ShiftHistoryQuery.ValidationError.amountRange) {
+            try model.apply(.init(minimum: higher, maximum: lower), now: now)
+        }
+        #expect(model.query == valid)
+        #expect(model.visible.map(\.id) == [newer.id])
+        #expect(content.total == total)
+    }
+
+    @Test func catalogSearchPreservesIdentityAndRetry() throws {
+        let firstID = try #require(UUID(uuidString: "A4200000-0000-0000-0000-000000000001"))
+        let secondID = try #require(UUID(uuidString: "B4200000-0000-0000-0000-000000000002"))
+        let unnamedID = try #require(UUID(uuidString: "C4200000-0000-0000-0000-000000000003"))
+        func item(_ id: UUID, _ name: String?) -> JobSelectionItem {
+            .init(id: id, name: name, currencyCode: "EUR", timeZoneIdentifier: "Europe/Stockholm", isArchived: true)
+        }
+        let jobs = [item(firstID, "École  Nord"), item(secondID, "École  Nord"), item(unnamedID, nil)]
+        let controller = ArchivedJobsViewController(items: jobs)
+        controller.onShowArchivedShifts = {}
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = UINavigationController(rootViewController: controller)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
+        window.layoutIfNeeded()
+        let table = try #require(controller.view as? JobSelectionView).tableView
+        table.layoutIfNeeded()
+        let field = try #require(table.cellForRow(at: IndexPath(row: 0, section: 1))?.contentView.subviews
+            .first { $0 is ShiftHistorySearchField } as? ShiftHistorySearchField)
+        func search(_ text: String) {
+            field.text = text
+            field.sendActions(for: .editingChanged)
+            table.layoutIfNeeded()
+        }
+        var selections: [UUID] = []
+        controller.onSelectJob = { selections.append($0) }
+        let row = IndexPath(row: 1, section: 1)
+        search("  ECOLE   nord ")
+        #expect(table.numberOfRows(inSection: 1) == 3)
+        controller.tableView(table, didSelectRowAt: .init(row: 2, section: 1))
+        #expect(selections == [secondID])
+        search(firstID.uuidString.lowercased())
+        controller.tableView(table, didSelectRowAt: row)
+        #expect(selections.last == firstID)
+        search("c420")
+        controller.tableView(table, didSelectRowAt: row)
+        #expect(selections.last == unnamedID)
+        search(jobs[2].displayName)
+        #expect(table.numberOfRows(inSection: 1) == 2)
+        controller.showLoadFailure()
+        #expect(table.numberOfRows(inSection: 1) == 3)
+        #expect(controller.tableView(table, cellForRowAt: row).accessibilityIdentifier == "archive.jobs.loadFailed")
+        controller.reload(items: jobs)
+        #expect(field.text == jobs[2].displayName)
+        #expect(table.numberOfRows(inSection: 1) == 2)
+        controller.reload(items: Array(jobs.prefix(2)))
+        #expect(controller.tableView(table, cellForRowAt: row).accessibilityIdentifier == "archive.jobs.noMatches")
+        #expect(controller.tableView(table, willSelectRowAt: row) == nil)
+        #expect(table.numberOfRows(inSection: 0) == 1)
+    }
+
     @Test("Empty archived history is readable and has no editable UIKit actions", arguments: [false, true])
     func emptyReadOnlyLayout(accessible: Bool) async throws {
         let fixture = try await JobSelectionTestStore.make()
@@ -50,15 +206,20 @@ struct ArchivedJobHistoryTests {
         let content = try ArchivedJobHistoryAssembly.load(id: job.id, stack: fixture.stack)
         #expect(content.rows.isEmpty)
         #expect(content.total == .zero)
-        let controller = ArchivedJobHistoryViewController(content: content)
-        controller.traitOverrides.preferredContentSizeCategory = accessible ? .accessibilityExtraExtraLarge : .large
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let controller = try ArchivedJobHistoryViewController(content: content)
+        controller.traitOverrides.preferredContentSizeCategory = accessible ? .accessibilityExtraExtraExtraLarge : .large
+        let width: CGFloat = accessible ? 320 : 390
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width, height: 844))
         window.rootViewController = UINavigationController(rootViewController: controller)
         window.makeKeyAndVisible()
         window.layoutIfNeeded()
         defer { window.isHidden = true; window.rootViewController = nil }
         let view = try #require(controller.view as? ArchivedJobHistoryView)
         view.tableView.layoutIfNeeded()
+        #expect(view.bounds.width == width)
+        #expect(view.bounds.contains(view.search.frame))
+        #expect(view.search.bounds.height >= 44)
+        #expect(view.search.traitCollection.preferredContentSizeCategory == controller.traitCollection.preferredContentSizeCategory)
         #expect(!view.tableView.allowsSelection)
         #expect(controller.navigationItem.rightBarButtonItem == nil)
         #expect(controller.tableView(view.tableView, titleForFooterInSection: 1) == ArchivedJobHistoryStrings.emptyHistory)
@@ -318,22 +479,23 @@ struct ArchivedJobHistoryTests {
         let list = try #require(navigation.topViewController as? ArchivedJobsViewController)
         let table = try #require(list.view as? JobSelectionView).tableView
         table.layoutIfNeeded()
+        #expect(table.cellForRow(at: IndexPath(row: 0, section: 0))?.accessibilityIdentifier == "archive.shifts.entry")
         #expect(attempts == 1)
         #expect(navigation.viewControllers.count == 1)
         #expect(navigation.viewControllers.first === list)
         #expect(list.presentedViewController == nil)
         if outcome != "initialEmpty" {
-            let error = try #require(table.cellForRow(at: IndexPath(row: 0, section: 0)))
-            let retry = try #require(table.cellForRow(at: IndexPath(row: 1, section: 0)))
+            let error = try #require(table.cellForRow(at: IndexPath(row: 1, section: 1)))
+            let retry = try #require(table.cellForRow(at: IndexPath(row: 2, section: 1)))
             #expect(error.accessibilityLabel == String(localized: "archive.jobs.loadFailed", table: "Localizable"))
             #expect(error.accessibilityTraits == .staticText)
             #expect(retry.accessibilityLabel == JobSelectionStrings.retry)
             #expect(retry.accessibilityTraits.contains(.button))
             #expect(retry.bounds.height >= 44)
-            #expect(table.delegate?.tableView?(table, willSelectRowAt: IndexPath(row: 0, section: 0)) == nil)
-            #expect(table.delegate?.tableView?(table, willSelectRowAt: IndexPath(row: 1, section: 0)) == IndexPath(row: 1, section: 0))
-            #expect(list.tableView(table, titleForFooterInSection: 0) == nil)
-            table.delegate?.tableView?(table, didSelectRowAt: IndexPath(row: 1, section: 0))
+            #expect(table.delegate?.tableView?(table, willSelectRowAt: IndexPath(row: 1, section: 1)) == nil)
+            #expect(table.delegate?.tableView?(table, willSelectRowAt: IndexPath(row: 2, section: 1)) == IndexPath(row: 2, section: 1))
+            #expect(list.tableView(table, titleForFooterInSection: 1) == nil)
+            table.delegate?.tableView?(table, didSelectRowAt: IndexPath(row: 2, section: 1))
             table.layoutIfNeeded()
             #expect(attempts == 2)
         }
@@ -341,21 +503,21 @@ struct ArchivedJobHistoryTests {
         #expect(navigation.viewControllers.count == 1)
         #expect(list.presentedViewController == nil)
         if outcome == "failed" {
-            #expect(table.numberOfRows(inSection: 0) == 2)
-            #expect(table.cellForRow(at: IndexPath(row: 0, section: 0))?.accessibilityIdentifier == "archive.jobs.loadFailed")
-            #expect(table.cellForRow(at: IndexPath(row: 1, section: 0))?.accessibilityTraits.contains(.button) == true)
-            #expect(list.tableView(table, titleForFooterInSection: 0) == nil)
+            #expect(table.numberOfRows(inSection: 1) == 3)
+            #expect(table.cellForRow(at: IndexPath(row: 1, section: 1))?.accessibilityIdentifier == "archive.jobs.loadFailed")
+            #expect(table.cellForRow(at: IndexPath(row: 2, section: 1))?.accessibilityTraits.contains(.button) == true)
+            #expect(list.tableView(table, titleForFooterInSection: 1) == nil)
         } else if outcome == "valid" {
-            #expect(table.numberOfRows(inSection: 0) == 1)
-            #expect(table.cellForRow(at: IndexPath(row: 0, section: 0))?.accessibilityIdentifier == "jobSelection.job.\(archived.id.uuidString)")
-            #expect(list.tableView(table, titleForFooterInSection: 0) == nil)
-            table.delegate?.tableView?(table, didSelectRowAt: IndexPath(row: 0, section: 0))
+            #expect(table.numberOfRows(inSection: 1) == 2)
+            #expect(table.cellForRow(at: IndexPath(row: 1, section: 1))?.accessibilityIdentifier == "jobSelection.job.\(archived.id.uuidString)")
+            #expect(list.tableView(table, titleForFooterInSection: 1) == nil)
+            table.delegate?.tableView?(table, didSelectRowAt: IndexPath(row: 1, section: 1))
             #expect((navigation.topViewController as? ArchivedJobHistoryViewController)?.content.identity.id == archived.id)
             _ = navigation.popViewController(animated: false)
             #expect(navigation.topViewController === list)
         } else {
-            #expect(table.numberOfRows(inSection: 0) == 0)
-            #expect(list.tableView(table, titleForFooterInSection: 0) == ArchivedJobHistoryStrings.emptyJobs)
+            #expect(table.numberOfRows(inSection: 1) == 1)
+            #expect(list.tableView(table, titleForFooterInSection: 1) == ArchivedJobHistoryStrings.emptyJobs)
         }
         coordinator.tabBarController.selectedIndex = 0
         let overview = try #require(home.topViewController as? OverviewViewController)
@@ -415,18 +577,19 @@ struct ArchivedJobHistoryTests {
         window.layoutIfNeeded()
         let table = try #require(list.view as? JobSelectionView).tableView
         table.layoutIfNeeded()
-        let error = try #require(table.cellForRow(at: IndexPath(row: 0, section: 0)))
-        let retry = try #require(table.cellForRow(at: IndexPath(row: 1, section: 0)))
+        #expect(table.cellForRow(at: IndexPath(row: 0, section: 0))?.accessibilityIdentifier == "archive.shifts.entry")
+        let error = try #require(table.cellForRow(at: IndexPath(row: 1, section: 1)))
+        let retry = try #require(table.cellForRow(at: IndexPath(row: 2, section: 1)))
         #expect(attempts == 1)
         #expect(navigation.viewControllers.count == 1)
         #expect(navigation.viewControllers.first === list)
         #expect(list.presentedViewController == nil)
-        #expect(table.numberOfRows(inSection: 0) == 2)
+        #expect(table.numberOfRows(inSection: 1) == 3)
         #expect(error.accessibilityLabel == String(localized: "archive.jobs.loadFailed", table: "Localizable"))
         #expect(retry.accessibilityLabel == JobSelectionStrings.retry)
         #expect(retry.accessibilityTraits.contains(.button))
         #expect(retry.bounds.height >= 44)
-        #expect(list.tableView(table, titleForFooterInSection: 0) == nil)
+        #expect(list.tableView(table, titleForFooterInSection: 1) == nil)
         #expect(list.traitCollection.userInterfaceStyle == (isDark ? .dark : .light))
         #expect(list.traitCollection.preferredContentSizeCategory == contentSizeCategory)
 
@@ -486,8 +649,10 @@ struct ArchivedJobHistoryTests {
         let alert = try #require(list.presentedViewController as? UIAlertController)
         #expect(alert.title == ArchivedJobHistoryStrings.errorTitle)
         #expect(!fixture.stack.viewContext.hasChanges)
-        list.dismiss(animated: false)
-        try await waitUntil { list.presentedViewController == nil }
+        await withCheckedContinuation { continuation in
+            list.dismiss(animated: false) { continuation.resume() }
+        }
+        try #require(list.presentedViewController == nil)
         archived.isArchived = true
         try fixture.stack.viewContext.save()
         list.onReload?()

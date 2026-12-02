@@ -14,9 +14,13 @@ struct ArchivedJobHistoryContent: Equatable {
     let totalAccessibilityText: String
     let showsRoundingExplanation: Bool
     let rows: [Row]
+    let breakdowns: [ShiftPayBreakdown]
+    let workTypeOptions: [ShiftHistoryQuery.WorkTypeOption]
+    let locale: Locale
 }
 
 final class ArchivedJobHistoryView: UIView {
+    let search = ShiftHistorySearchField()
     let tableView = UITableView(frame: .zero, style: .insetGrouped)
 
     override init(frame: CGRect) {
@@ -27,12 +31,18 @@ final class ArchivedJobHistoryView: UIView {
         tableView.estimatedRowHeight = 180
         tableView.allowsSelection = false
         tableView.accessibilityIdentifier = "archive.history.list"
+        tableView.keyboardDismissMode = .interactive
+        search.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(search)
         addSubview(tableView)
         NSLayoutConstraint.activate([
-            tableView.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor),
+            search.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 8),
+            search.leadingAnchor.constraint(equalTo: layoutMarginsGuide.leadingAnchor),
+            search.trailingAnchor.constraint(equalTo: layoutMarginsGuide.trailingAnchor),
+            tableView.topAnchor.constraint(equalTo: search.bottomAnchor, constant: 8),
             tableView.leadingAnchor.constraint(equalTo: leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            tableView.bottomAnchor.constraint(equalTo: bottomAnchor)
+            tableView.bottomAnchor.constraint(equalTo: keyboardLayoutGuide.topAnchor)
         ])
     }
 

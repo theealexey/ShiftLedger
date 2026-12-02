@@ -93,6 +93,44 @@ struct ShiftHistoryStateTests {
         #expect(vm.history == OverviewViewModel.History())
     }
 
+    @Test func archiveFiltersIndependentlyAndClearsSelectionWhenShiftMovesMonths() throws {
+        let job = try makeJob(scheduled: false)
+        let workID = try #require(job.soleWorkType?.id)
+        let older = try shift(job: job, workID: workID, hour: 8, length: 1)
+        let newer = try shift(job: job, workID: workID, hour: 10, length: 2)
+        let now = newer.end.addingTimeInterval(48 * 3600)
+        let offset: TimeInterval = 40 * 86400
+        let previous = try Shift(id: older.id, jobID: job.id, workTypeID: workID,
+                                 start: older.start.addingTimeInterval(-offset), end: older.end.addingTimeInterval(-offset))
+        let fixture = ShiftRows([previous, newer])
+        var loads = 0
+        let active = OverviewViewModel(job: job, loadShifts: { fixture.rows }, currentDate: { now })
+        let archive = OverviewViewModel(job: job, loadShifts: { loads += 1; return fixture.rows }, currentDate: { now })
+        active.historyScope = .active
+        archive.historyScope = .archived
+        active.load()
+        archive.load()
+        let filter = ShiftHistoryQuery(minimum: 100, maximum: 100, sort: .lowest)
+        #expect(archive.applyHistoryQuery(filter))
+        #expect(archive.history.visible.map(\.shift.id) == [previous.id])
+        #expect(active.history.visible.map(\.shift.id) == [newer.id])
+        #expect(active.history.query == ShiftHistoryQuery())
+        #expect(loads == 1)
+        archive.tapHistoryRow(previous.id)
+        #expect(archive.history.expandedID == previous.id)
+        fixture.rows = [older, newer]
+        archive.reload(selectingShiftID: older.id)
+        #expect(archive.history.visible.isEmpty)
+        #expect(archive.history.selectedID == nil)
+        #expect(archive.history.expandedID == nil)
+        fixture.rows = [previous, newer]
+        archive.reload()
+        #expect(archive.history.query == filter)
+        #expect(archive.history.visible.map(\.shift.id) == [previous.id])
+        #expect(archive.history.selectedID == nil)
+        #expect(archive.history.expandedID == nil)
+    }
+
     private func makeJob(scheduled: Bool) throws -> Job {
         try Job(currencyCode: "EUR", timeZoneIdentifier: "Europe/Stockholm", basePayBasis: .hourly,
                 payCalculationCycle: scheduled ? .scheduled(.calendarMonthly) : .perShift,

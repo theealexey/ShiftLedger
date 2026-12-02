@@ -75,7 +75,9 @@ final class AppLaunchResolver {
         }
         if arguments.contains("-ui-testing-seed-job-archive"), catalog.isEmpty,
            ProcessInfo.processInfo.environment["SHIFTLEDGER_UI_TEST_STORE"] == "1" {
-            try seedJobArchiveFixture(in: stack, count: arguments.contains("-ui-testing-single-active-job") ? 1 : 2)
+            let catalogIdentities = arguments.contains("-ui-testing-archive-catalog-identities")
+            let count = catalogIdentities ? 4 : (arguments.contains("-ui-testing-single-active-job") ? 1 : 2)
+            try seedJobArchiveFixture(in: stack, count: count, catalogIdentities: catalogIdentities)
             return try jobStorage.loadCatalog()
         }
         if arguments.contains("-ui-testing-seed-job"), catalog.isEmpty {
@@ -141,14 +143,18 @@ final class AppLaunchResolver {
 
     // The production Job creation path creates one Job. UI tests seed the existing
     // multi-Job catalog directly in the explicitly isolated test store.
-    private func seedJobArchiveFixture(in stack: CoreDataStack, count: Int) throws {
+    private func seedJobArchiveFixture(in stack: CoreDataStack, count: Int, catalogIdentities: Bool) throws {
         let context = stack.viewContext
         let historyDetails = arguments.contains("-ui-testing-archive-history-details")
         var jobs: [(UUID, WorkTypeEntity)] = []
         for index in 0..<count {
             let job = JobEntity(context: context)
             job.id = UUID()
-            job.name = index == 0 && count > 1 ? "Primary Job with a long catalog name" : nil
+            if catalogIdentities && (1...2).contains(index) {
+                job.name = "École Nord"
+            } else {
+                job.name = index == 0 && count > 1 ? "Primary Job with a long catalog name" : nil
+            }
             job.currencyCode = "EUR"
             job.timeZoneIdentifier = "Europe/Stockholm"
             job.payPeriodKind = "perShift"
@@ -201,9 +207,13 @@ final class AppLaunchResolver {
             for (_, workType) in jobs { workType.isArchived = true }
             try context.save()
         }
-        if arguments.contains("-ui-testing-all-jobs-archived") {
+        let archiveAll = arguments.contains("-ui-testing-all-jobs-archived")
+        if archiveAll || catalogIdentities {
+            let activeID = jobs.first?.0
             let request = NSFetchRequest<JobEntity>(entityName: "JobEntity")
-            for job in try context.fetch(request) { job.isArchived = true }
+            for job in try context.fetch(request) where archiveAll || job.id != activeID {
+                job.isArchived = true
+            }
             try context.save()
         }
     }

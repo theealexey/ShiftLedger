@@ -10,6 +10,7 @@ final class ShiftHistoryFiltersViewController: UIViewController, UIAdaptivePrese
     private let currency: String
     private let locale: Locale
     private let now: Date
+    private let allowsThisMonth: Bool
     private let form = UIStackView()
     private let dateChoices = UIStackView()
     private let dateFields = UIStackView()
@@ -25,13 +26,14 @@ final class ShiftHistoryFiltersViewController: UIViewController, UIAdaptivePrese
     private enum DateMode { case all, month, custom }
 
     init(query: ShiftHistoryQuery, options: [ShiftHistoryQuery.WorkTypeOption], timeZone: TimeZone,
-         currency: String, locale: Locale, now: Date) {
+         currency: String, locale: Locale, now: Date, allowsThisMonth: Bool = true) {
         draft = query
         self.options = options
         self.timeZone = timeZone
         self.currency = currency
         self.locale = locale
         self.now = now
+        self.allowsThisMonth = allowsThisMonth
         switch query.dates {
         case .all: dateMode = .all
         case .thisMonth: dateMode = .month
@@ -211,7 +213,7 @@ final class ShiftHistoryFiltersViewController: UIViewController, UIAdaptivePrese
         }
         for (mode, title, id) in [(DateMode.all, ShiftHistoryStrings.allDates, "all"),
                                    (.month, ShiftHistoryStrings.thisMonth, "month"),
-                                   (.custom, ShiftHistoryStrings.custom, "custom")] {
+                                   (.custom, ShiftHistoryStrings.custom, "custom")] where allowsThisMonth || mode != .month {
             choice(dateChoices, title: title, id: "date." + id, selected: dateMode == mode) { [weak self] in
                 self?.dateMode = mode
             }
