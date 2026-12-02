@@ -41,6 +41,11 @@ final class AppCoordinator {
         self.makeNavigationController = makeNavigationController
     }
 
+    func sceneDidBecomeActive() {
+        guard case let .main(coordinator) = activeFlow else { return }
+        coordinator.refreshArchiveMembership()
+    }
+
     func start() {
         guard activeFlow == nil else {
             return

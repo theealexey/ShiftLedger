@@ -1,6 +1,102 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "shiftArchive.currentJob" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Current job"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Текущая работа"
+          }
+        }
+      }
+    },
+  "shiftArchive.active.title" : {
+    "localizations" : {
+      "en" : {
+        "stringUnit" : {
+          "state" : "translated",
+          "value" : "Active shifts"
+        }
+      },
+      "ru" : {
+        "stringUnit" : {
+          "state" : "translated",
+          "value" : "Активные смены"
+        }
+      }
+    }
+  },
+  "shiftArchive.openActive" : {
+    "localizations" : {
+      "en" : {
+        "stringUnit" : {
+          "state" : "translated",
+          "value" : "Opens active shifts"
+        }
+      },
+      "ru" : {
+        "stringUnit" : {
+          "state" : "translated",
+          "value" : "Открывает активные смены"
+        }
+      }
+    }
+  },
+  "shiftArchive.active.empty" : {
+    "localizations" : {
+      "en" : {
+        "stringUnit" : {
+          "state" : "translated",
+          "value" : "No active shifts"
+        }
+      },
+      "ru" : {
+        "stringUnit" : {
+          "state" : "translated",
+          "value" : "Нет активных смен"
+        }
+      }
+    }
+  },
+  "shiftArchive.archived.title" : {
+    "localizations" : {
+      "en" : {
+        "stringUnit" : {
+          "state" : "translated",
+          "value" : "Archived shifts"
+        }
+      },
+      "ru" : {
+        "stringUnit" : {
+          "state" : "translated",
+          "value" : "Архив смен"
+        }
+      }
+    }
+  },
+  "shiftArchive.archived.empty" : {
+    "localizations" : {
+      "en" : {
+        "stringUnit" : {
+          "state" : "translated",
+          "value" : "No archived shifts"
+        }
+      },
+      "ru" : {
+        "stringUnit" : {
+          "state" : "translated",
+          "value" : "Нет архивных смен"
+        }
+      }
+    }
+  },
     "home.savedShifts" : {
       "extractionState" : "manual",
       "localizations" : {

@@ -26,7 +26,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         coordinator.start()
     }
 
-    func sceneDidBecomeActive(_ scene: UIScene) { appLock?.didBecomeActive() }
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        appLock?.didBecomeActive()
+        appCoordinator?.sceneDidBecomeActive()
+    }
 
     func sceneWillResignActive(_ scene: UIScene) { appLock?.willResignActive() }
 

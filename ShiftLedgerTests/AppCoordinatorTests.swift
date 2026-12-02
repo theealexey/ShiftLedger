@@ -132,7 +132,9 @@ struct AppCoordinatorTests {
         tabs.selectedViewController = archive
         let list = try #require(archive.topViewController as? ArchivedJobsViewController)
         let table = try #require(list.view as? JobSelectionView).tableView
-        #expect(list.tableView(table, numberOfRowsInSection: 0) == 2)
+        #expect(list.tableView(table, numberOfRowsInSection: 1) == 2)
+        let shiftEntry = list.tableView(table, cellForRowAt: IndexPath(row: 0, section: 0))
+        #expect(shiftEntry.accessibilityIdentifier == "archive.shifts.entry")
         list.onSelectJob?(target.id)
         let history = try #require(archive.topViewController as? ArchivedJobHistoryViewController)
         try await waitUntil { history.viewIfLoaded?.window != nil }
@@ -154,15 +156,15 @@ struct AppCoordinatorTests {
         #expect(tabs.selectedViewController === archive)
         #expect(window.rootViewController === tabs)
         #expect(home.topViewController === originalHome)
-        #expect(list.tableView(table, willSelectRowAt: IndexPath(row: 0, section: 0)) == nil)
-        let retry = IndexPath(row: 1, section: 0)
+        #expect(list.tableView(table, willSelectRowAt: IndexPath(row: 0, section: 1)) == nil)
+        let retry = IndexPath(row: 1, section: 1)
         #expect(list.tableView(table, cellForRowAt: retry).accessibilityIdentifier == "archive.jobs.retry")
 
         other.timeZoneIdentifier = "Europe/Stockholm"
         try context.save()
         list.tableView(table, didSelectRowAt: retry)
-        #expect(list.tableView(table, numberOfRowsInSection: 0) == 1)
-        let remaining = list.tableView(table, cellForRowAt: IndexPath(row: 0, section: 0))
+        #expect(list.tableView(table, numberOfRowsInSection: 1) == 1)
+        let remaining = list.tableView(table, cellForRowAt: IndexPath(row: 0, section: 1))
         #expect(remaining.accessibilityIdentifier == "jobSelection.job.\(other.id.uuidString)")
         #expect(try storage.load(forJobID: current.id) == currentJob)
         try storage.archiveJob(id: target.id)
@@ -271,7 +273,8 @@ struct AppCoordinatorTests {
         defer { try? fixture.close() }
         try fixture.insertJob(index: 1, name: "Same Name")
         let b = try fixture.insertJob(index: 2, name: "Same Name")
-        let composition = AppFlowComposition(stack: fixture.stack)
+        let now = try makeShift(day: 25).end
+        let composition = AppFlowComposition(stack: fixture.stack, currentDate: { now })
         let catalog = try JobStorage(stack: fixture.stack).loadCatalog()
         let jobA = try #require(catalog.first { $0.job.id != b.id }).job
         let jobB = try #require(catalog.first { $0.job.id == b.id }).job
@@ -690,6 +693,54 @@ struct AppCoordinatorTests {
         #expect(navigationController.viewControllers.first is OverviewViewController)
         #expect(navigationController.viewControllers.first is AddShiftViewController == false)
         #expect(navigationController.isNavigationBarHidden == false)
+    }
+
+    @Test func sceneActivationKeepsHistoricalPayrollAndEnablesNextPeriod() async throws {
+        let storeURL = try makeTemporaryStoreURL()
+        let stack = try await CoreDataStack.load(storeURL: storeURL)
+        defer { removeTemporaryStoreDirectory(for: storeURL, stack: stack) }
+        let job = try makeValidJob(cycle: .scheduled(.calendarMonthly))
+        try JobStorage(stack: stack).save(job)
+        let shift = try makeShift(day: 25)
+        try ShiftStorage(stack: stack).save(shift, forJobID: job.id)
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: job.timeZoneIdentifier))
+        let october = try #require(calendar.date(from: DateComponents(year: 2026, month: 10, day: 1)))
+        var now = october.addingTimeInterval(-1)
+        let composition = AppFlowComposition(stack: stack, currentDate: { now })
+        let window = makeWindow()
+        let coordinator = AppCoordinator(window: window, resolveLaunch: {
+            AppLaunchResolution(composition: composition, destination: .main(job))
+        })
+        defer { tearDown(window, coordinator: coordinator) }
+        coordinator.start()
+        try await waitUntil { window.rootViewController is UITabBarController }
+        let tabs = try #require(window.rootViewController as? UITabBarController)
+        let home = try #require(tabs.selectedViewController as? UINavigationController)
+        let overview = try #require(home.topViewController as? OverviewViewController)
+        overview.loadViewIfNeeded()
+
+        let next: UIButton = try requireView("overview.period.next", in: overview.view)
+        let period: UILabel = try requireView("overview.period.label", in: overview.view)
+        let gross: UILabel = try requireView("overview.expectedGross.amount", in: overview.view)
+        let septemberTitle = try #require(period.text)
+        let septemberGross = try #require(gross.text)
+        #expect(septemberGross.contains("800"))
+        #expect(!next.isEnabled)
+
+        now = october
+        coordinator.sceneDidBecomeActive()
+        #expect(window.rootViewController === tabs)
+        #expect(home.topViewController === overview)
+        #expect(period.text == septemberTitle)
+        #expect(gross.text == septemberGross)
+        #expect(next.isEnabled)
+
+        next.sendActions(for: .touchUpInside)
+        #expect(period.text != septemberTitle)
+        #expect(gross.text != septemberGross)
+        #expect(!next.isEnabled)
     }
 
     @Test("Onboarding completion replaces its root with a new Main flow")
@@ -1328,11 +1379,12 @@ struct AppCoordinatorTests {
         } else {
             window = makeWindow()
         }
+        let now = try makeShift(day: 25).end
         let coordinator = AppCoordinator(
             window: window,
             resolveLaunch: {
                 AppLaunchResolution(
-                    composition: AppFlowComposition(stack: stack),
+                    composition: AppFlowComposition(stack: stack, currentDate: { now }),
                     destination: .main(job)
                 )
             },

@@ -8,9 +8,11 @@ enum JobSelectionError: Error {
 @MainActor
 struct AppFlowComposition {
     private let stack: CoreDataStack
+    private let currentDate: @MainActor () -> Date
 
-    init(stack: CoreDataStack) {
+    init(stack: CoreDataStack, currentDate: @escaping @MainActor () -> Date = Date.init) {
         self.stack = stack
+        self.currentDate = currentDate
     }
 
     func loadJobSelectionCatalog() throws -> [JobCatalogEntry] {
@@ -66,7 +68,7 @@ struct AppFlowComposition {
             loadArchivedJobs: { try loadJobSelectionItems().filter(\.isArchived) },
             makeArchivedJobHistory: { id in try makeArchivedJobHistory(id: id) },
             makeOverview: { job in
-                OverviewAssembly.make(job: job, stack: stack)
+                OverviewAssembly.make(job: job, stack: stack, currentDate: currentDate)
             },
             makeAddShift: { job in
                 AddShiftAssembly.make(job: job, stack: stack)

@@ -35,6 +35,7 @@ final class OverviewView: UIView, UIScrollViewDelegate {
     var onCheckPaycheckTapped: (() -> Void)?
     var onAddShiftTapped: (() -> Void)?
     var onRetryTapped: (() -> Void)?
+    var onShowArchivedShifts: (() -> Void)?
     var onShowSavedShifts: (() -> Void)?
 
     private let scrollView = UIScrollView()
@@ -141,7 +142,8 @@ final class OverviewView: UIView, UIScrollViewDelegate {
         canNavigatePrevious: Bool,
         canNavigateNext: Bool,
         canCheckPaycheck: Bool,
-        perShiftSelection: UUID? = nil
+        perShiftSelection: UUID? = nil,
+        archivedShiftIDs: Set<UUID> = []
     ) {
         showsPeriodNavigation = showPeriodNavigation
         periodRailContainer.accessibilityElementsHidden = !showPeriodNavigation
@@ -172,7 +174,8 @@ final class OverviewView: UIView, UIScrollViewDelegate {
         nextButton.isEnabled = canNavigateNext
         checkPaycheckButton.isEnabled = canCheckPaycheck
         if let homeShifts {
-            homeShifts.render(count: shiftCount, recent: Array(shiftCards.prefix(4)))
+            let recent = shiftCards.lazy.filter { !archivedShiftIDs.contains($0.id) }.prefix(4)
+            homeShifts.render(count: shiftCount, recent: Array(recent))
             calculationShiftPicker.menu = perShiftSelection.map { selected in
                 UIMenu(children: shiftCards.map { card in
                     UIAction(title: "\(card.frontDate) · \(card.timeRange)",
@@ -263,6 +266,7 @@ final class OverviewView: UIView, UIScrollViewDelegate {
     func installHomeComposition() {
         guard homeShifts == nil else { return }
         let section = HomeShiftsView()
+        section.onShowArchivedShifts = { [weak self] in self?.onShowArchivedShifts?() }
         section.onShowSavedShifts = { [weak self] in self?.onShowSavedShifts?() }
         section.onEditShift = { [weak self] in self?.onEditShiftTapped?($0) }
         section.onDeleteShift = { [weak self] id in self?.onDeleteRecentShift?(id) ?? false }
@@ -287,12 +291,19 @@ final class OverviewView: UIView, UIScrollViewDelegate {
         renderIdle()
     }
 
-    func renderHistoryOnly(_ cards: [ShiftCard], totalCount: Int, query: ShiftHistoryQuery) {
+    func renderHistoryOnly(
+        _ cards: [ShiftCard], totalCount: Int, query: ShiftHistoryQuery,
+        scope: OverviewViewModel.HistoryScope = .active
+    ) {
+        let archived = scope == .archived
+        let countTitle = OverviewStrings.shiftHistoryCountTitle
+        shiftCountLabel.text = countTitle
+        shiftHistoryEmptyLabel.text = archived ? OverviewStrings.noArchivedShifts : OverviewStrings.noActiveShifts
         shiftCountValueLabel.text = String(totalCount)
-        shiftCountStack.accessibilityLabel = "\(OverviewStrings.shiftHistoryCountTitle) \(totalCount)"
+        shiftCountStack.accessibilityLabel = "\(countTitle) \(totalCount)"
         let filtered = query.activeGroups > 0
         let searching = query.hasSearch
-        historyScopeLabel.isHidden = filtered || searching
+        historyScopeLabel.isHidden = true
         filteredCountLabel.text = ShiftHistoryStrings.count(visible: cards.count, total: totalCount)
         filteredCountLabel.isHidden = !filtered && !searching
         historySearch.render(query)

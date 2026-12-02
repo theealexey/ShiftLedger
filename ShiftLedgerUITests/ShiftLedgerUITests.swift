@@ -547,9 +547,9 @@ final class ShiftLedgerUITests: XCTestCase {
         seed.terminate()
 
         let scenarios = [
-            (language: "ru", locale: "ru_RU", size: "L", tab: "Смены", navigation: "Все смены", total: "Всего"),
-            (language: "en", locale: "en_US", size: "L", tab: "Shifts", navigation: "All shifts", total: "Total"),
-            (language: "ru", locale: "ru_RU", size: "AccessibilityXXXL", tab: "Смены", navigation: "Все смены", total: "Всего")
+            (language: "ru", locale: "ru_RU", size: "L", tab: "Смены", navigation: "Активные смены", total: "Всего"),
+            (language: "en", locale: "en_US", size: "L", tab: "Shifts", navigation: "Active shifts", total: "Total"),
+            (language: "ru", locale: "ru_RU", size: "AccessibilityXXXL", tab: "Смены", navigation: "Активные смены", total: "Всего")
         ]
 
         for scenario in scenarios {
@@ -569,7 +569,7 @@ final class ShiftLedgerUITests: XCTestCase {
 
             let navigation = try requireElement(
                 app.navigationBars[scenario.navigation],
-                message: "Shifts navigation title must use the complete history scope"
+                message: "Shifts navigation title must identify the active history scope"
             )
             let counterTitle = try requireElement(
                 app.staticTexts["overview.shiftCount.label"],
@@ -579,10 +579,7 @@ final class ShiftLedgerUITests: XCTestCase {
                 app.staticTexts["overview.shiftCount.value"],
                 message: "Internal history count must exist"
             )
-            _ = try requireElement(
-                app.staticTexts["overview.receipt.historyScope"],
-                message: "History scope subtitle must remain visible"
-            )
+            XCTAssertFalse(app.staticTexts["overview.receipt.historyScope"].exists)
             XCTAssertEqual(counterTitle.label, scenario.total)
             XCTAssertEqual(counterValue.label, "3")
             XCTAssertEqual(app.buttons.matching(
@@ -1373,17 +1370,19 @@ final class ShiftLedgerUITests: XCTestCase {
         let olderStart = try XCTUnwrap(calendar.date(bySettingHour: 8, minute: 0, second: 0, of: olderDay))
         let newerStart = try XCTUnwrap(calendar.date(bySettingHour: 8, minute: 0, second: 0, of: newerMonth))
         try addCalendarShift(start: olderStart, calendar: calendar, in: app)
-        try assertShiftCount(1, expectedHeroAmount: "1", in: app)
-        let olderID = try firstShiftCardIdentifier(in: app)
+        try assertShiftCount(1, expectedHeroAmount: "1", active: 0, in: app)
+        try openArchivedShiftHistory(in: app)
+        let olderID = try XCTUnwrap(shiftCards(in: app).first?.identifier)
+        selectHome(in: app)
         try requireCondition(UUID(uuidString: String(olderID.dropFirst("overview.shift.".count))) != nil,
                              message: "Historical Shift must expose its persisted UUID")
 
         try addCalendarShift(start: newerStart, calendar: calendar, in: app)
-        try assertShiftCount(2, expectedHeroAmount: "1", in: app)
+        try assertShiftCount(2, expectedHeroAmount: "1", active: 1, in: app)
         let newerID = try XCTUnwrap(homeRecentCards(in: app).map { ledgerCardID(for: $0.identifier) }.first { $0 != olderID })
         try requireCondition(UUID(uuidString: String(newerID.dropFirst("overview.shift.".count))) != nil,
                              message: "Newer Shift must expose a distinct persisted UUID")
-        let identities = Set([olderID, newerID])
+        let identities = (active: newerID, archived: olderID)
         try requireCondition(homeRecentCards(in: app).first?.identifier == homeCardID(for: newerID), message: "Post-save reload must show the newest Shift first")
 
         app.terminate()
@@ -1441,7 +1440,7 @@ final class ShiftLedgerUITests: XCTestCase {
             identities: identities,
             in: app
         )
-        try openFullShiftHistory(in: app)
+        try openArchivedShiftHistory(in: app)
         let olderCard = try scrollToHittable(requerying: { app.buttons[olderID] }, in: app,
                                             direction: .towardBottom, message: "Historical card header must be tappable")
         olderCard.tap()
@@ -1473,7 +1472,7 @@ final class ShiftLedgerUITests: XCTestCase {
             identities: identities,
             in: app
         )
-        try openFullShiftHistory(in: app)
+        try openArchivedShiftHistory(in: app)
         let expandedExpectation = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "value == %@", "Expanded"),
             object: app.buttons[olderID]
@@ -1491,7 +1490,7 @@ final class ShiftLedgerUITests: XCTestCase {
             identities: identities,
             in: app
         )
-        try openFullShiftHistory(in: app)
+        try openArchivedShiftHistory(in: app)
         let preservedExpectation = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "selected == YES AND value == %@", "Expanded"),
             object: app.buttons[olderID]
@@ -1546,7 +1545,7 @@ final class ShiftLedgerUITests: XCTestCase {
             identities: identities,
             in: app
         )
-        try openFullShiftHistory(in: app)
+        try openArchivedShiftHistory(in: app)
         let historicalPreservationExpectation = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "selected == YES AND value == %@", "Expanded"),
             object: app.buttons[olderID]
@@ -1559,6 +1558,71 @@ final class ShiftLedgerUITests: XCTestCase {
         evidence.name = "SL507-persisted-identities-and-periods"
         evidence.lifetime = .keepAlways
         add(evidence)
+    }
+
+    @MainActor
+    func testSL572EditingAcrossMonthKeepsIdentityAndOrigin() throws {
+        continueAfterFailure = false
+        let app = makeApplication(resetStore: true)
+        app.launchArguments.append("-ui-testing-seed-shift-months")
+        app.launch()
+        defer { app.terminate() }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Europe/Stockholm"))
+        let month = try XCTUnwrap(calendar.dateInterval(of: .month, for: Date()))
+        let activeStart = try XCTUnwrap(calendar.date(byAdding: .hour, value: 8, to: month.start))
+        let previousDay = try XCTUnwrap(calendar.date(byAdding: .day, value: -2, to: month.start))
+        let archivedStart = try XCTUnwrap(calendar.date(byAdding: .hour, value: 8, to: previousDay))
+
+        let id = "57200000-0000-4000-8000-000000000002"
+        let row = app.buttons["overview.shift.\(id)"]
+        let archiveEntry = app.cells["archive.shifts.entry"]
+        let delete = app.buttons["editShift.delete"]
+        func edit(start: Date, movingLater: Bool) throws {
+            XCTAssertTrue(row.waitForExistence(timeout: 10))
+            row.tap()
+            let action = app.buttons["overview.shift.\(id).edit"]
+            XCTAssertTrue(action.waitForExistence(timeout: 8))
+            action.tap()
+            XCTAssertTrue(delete.waitForExistence(timeout: 8))
+            let startRow = "editShift.start"
+            let endRow = "editShift.end"
+            let end = start.addingTimeInterval(7200)
+            // The end picker caps its date at 48 hours after the draft start.
+            if movingLater {
+                try selectCalendarDate(start, rowIdentifier: startRow, calendar: calendar, in: app)
+                try selectCalendarDate(end, rowIdentifier: endRow, calendar: calendar, in: app)
+            } else {
+                try selectCalendarDate(end, rowIdentifier: endRow, calendar: calendar, in: app)
+                try selectCalendarDate(start, rowIdentifier: startRow, calendar: calendar, in: app)
+            }
+            let save = app.navigationBars.buttons["Save"]
+            XCTAssertTrue(save.isEnabled)
+            save.tap()
+            XCTAssertTrue(delete.waitForNonExistence(timeout: 8))
+        }
+
+        XCTAssertTrue(app.buttons["home.savedShifts"].waitForExistence(timeout: 15))
+        app.tabBars.buttons["tabs.archive"].tap()
+        XCTAssertTrue(archiveEntry.waitForExistence(timeout: 8))
+        XCTAssertEqual(archiveEntry.value as? String, "1")
+        archiveEntry.tap()
+        try edit(start: activeStart, movingLater: true)
+        XCTAssertTrue(app.otherElements["archive.shifts.screen"].exists)
+        XCTAssertTrue(row.waitForNonExistence(timeout: 8))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertEqual(archiveEntry.value as? String, "0")
+
+        app.tabBars.buttons["tabs.shifts"].tap()
+        try edit(start: archivedStart, movingLater: false)
+        XCTAssertTrue(app.otherElements["shifts.screen"].exists)
+        XCTAssertTrue(row.waitForNonExistence(timeout: 8))
+        app.tabBars.buttons["tabs.archive"].tap()
+        XCTAssertEqual(archiveEntry.value as? String, "1")
+        archiveEntry.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        app.tabBars.buttons["tabs.home"].tap()
+        XCTAssertEqual(app.buttons["home.savedShifts"].value as? String, "2")
     }
 
     @MainActor
@@ -1757,10 +1821,10 @@ final class ShiftLedgerUITests: XCTestCase {
         month: Date,
         amount: String,
         expectedCardContribution: String,
-        identities: Set<String>,
+        identities: (active: String, archived: String),
         in app: XCUIApplication
     ) throws {
-        try assertShiftCount(2, expectedHeroAmount: amount, in: app)
+        try assertShiftCount(2, expectedHeroAmount: amount, active: 1, in: app)
         let hero = try requireElement(
             app.staticTexts["overview.expectedGross.amount"],
             message: "Expected Gross hero must exist"
@@ -1775,11 +1839,16 @@ final class ShiftLedgerUITests: XCTestCase {
             message: "Expected hero must exactly equal \(expectedHeroLabel); observed \(hero.label)"
         )
         try openFullShiftHistory(in: app)
-        let cards = shiftCards(in: app)
-        try requireCondition(Set(cards.map(\.identifier)) == identities, message: "Every persisted UUID must remain in global history")
+        let activeCards = shiftCards(in: app)
+        XCTAssertEqual(activeCards.map(\.identifier), [identities.active])
+        let activeLabels = activeCards.map(\.label)
+        try openArchivedShiftHistory(in: app)
+        let archivedCards = shiftCards(in: app)
+        XCTAssertEqual(archivedCards.map(\.identifier), [identities.archived])
+        let labels = activeLabels + archivedCards.map(\.label)
         try requireCondition(
-            cards.allSatisfy { normalizedWhitespace($0.label).contains("Expected: \(expectedCardContribution)") },
-            message: "Every persisted card accessibility summary must include \(expectedCardContribution); observed \(cards.map(\.label))"
+            labels.allSatisfy { normalizedWhitespace($0).contains("Expected: \(expectedCardContribution)") },
+            message: "Every persisted card accessibility summary must include \(expectedCardContribution); observed \(labels)"
         )
         selectHome(in: app)
         _ = try scrollToHittable(
@@ -1827,6 +1896,16 @@ final class ShiftLedgerUITests: XCTestCase {
                 message: "Selected normal-size payroll rail item must be \(expectedRailPeriod); observed \(selectedPeriods.map(\.label))"
             )
         }
+    }
+
+    @MainActor
+    private func openArchivedShiftHistory(in app: XCUIApplication) throws {
+        app.tabBars.buttons["tabs.archive"].tap()
+        let screen = app.otherElements["archive.shifts.screen"]
+        if !screen.exists {
+            try requireElement(app.cells["archive.shifts.entry"], message: "Archive must link to the current Job's shifts").tap()
+        }
+        _ = try requireElement(screen, message: "Archived shifts must appear")
     }
 
     @MainActor
@@ -2384,13 +2463,14 @@ final class ShiftLedgerUITests: XCTestCase {
     private func assertShiftCount(
         _ expected: Int,
         expectedHeroAmount: String,
+        active: Int? = nil,
         in app: XCUIApplication
     ) throws {
         let count = try requireElement(app.buttons["home.savedShifts"], message: "Saved Shifts count must exist")
         XCTAssertEqual(count.value as? String, String(expected))
-        XCTAssertEqual(homeRecentCards(in: app).count, min(expected, 4))
+        XCTAssertEqual(homeRecentCards(in: app).count, min(active ?? expected, 4))
         try openFullShiftHistory(in: app)
-        XCTAssertEqual(shiftCards(in: app).count, expected)
+        XCTAssertEqual(shiftCards(in: app).count, active ?? expected)
         selectHome(in: app)
 
         let hero = try requireElement(

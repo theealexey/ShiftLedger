@@ -68,6 +68,11 @@ final class AppLaunchResolver {
         let catalog = try jobStorage.loadCatalog()
 
 #if DEBUG
+        if arguments.contains("-ui-testing-seed-shift-months"), catalog.isEmpty,
+           ProcessInfo.processInfo.environment["SHIFTLEDGER_UI_TEST_STORE"] == "1" {
+            try seedShiftMonths(in: stack)
+            return try jobStorage.loadCatalog()
+        }
         if arguments.contains("-ui-testing-seed-job-archive"), catalog.isEmpty,
            ProcessInfo.processInfo.environment["SHIFTLEDGER_UI_TEST_STORE"] == "1" {
             try seedJobArchiveFixture(in: stack, count: arguments.contains("-ui-testing-single-active-job") ? 1 : 2)
@@ -96,6 +101,44 @@ final class AppLaunchResolver {
     }
 
 #if DEBUG
+    private func seedShiftMonths(in stack: CoreDataStack) throws {
+        var calendar = Calendar(identifier: .gregorian)
+        guard let zone = TimeZone(identifier: "Europe/Stockholm") else {
+            throw CocoaError(.validationMissingMandatoryProperty)
+        }
+        calendar.timeZone = zone
+        let now = Date()
+        guard let month = calendar.dateInterval(of: .month, for: now),
+              let previousStart = calendar.date(byAdding: .day, value: -2, to: month.start),
+              let activeID = UUID(uuidString: "57200000-0000-4000-8000-000000000001"),
+              let archivedID = UUID(uuidString: "57200000-0000-4000-8000-000000000002"),
+              let amount = Decimal(string: "12.3456", locale: Locale(identifier: "en_US_POSIX"))
+        else { throw CocoaError(.validationMissingMandatoryProperty) }
+        let cycle: PayCalculationCycle = if arguments.contains("-ui-testing-shift-months-weekly") {
+            .scheduled(.weekly(anchorDate: try LocalDate(date: previousStart, in: zone)))
+        } else {
+            .perShift
+        }
+        let job = try Job(
+            currencyCode: "EUR", timeZoneIdentifier: zone.identifier,
+            basePayBasis: .hourly, workTypeName: "SL-572",
+            payCalculationCycle: cycle,
+            payRates: [PayRate(amount: amount, effectiveFrom: nil)]
+        )
+        try JobStorage(stack: stack).save(job)
+        let storage = ShiftStorage(stack: stack)
+        let rows: [(id: UUID, start: Date, duration: TimeInterval)] = [
+            (activeID, month.start, 3600),
+            (archivedID, previousStart.addingTimeInterval(8 * 3600), 7200)
+        ]
+        for (id, start, duration) in rows {
+            try storage.save(Shift(
+                id: id, jobID: job.id, workTypeID: job.id, start: start,
+                end: start.addingTimeInterval(duration)
+            ), forJobID: job.id)
+        }
+    }
+
     // The production Job creation path creates one Job. UI tests seed the existing
     // multi-Job catalog directly in the explicitly isolated test store.
     private func seedJobArchiveFixture(in stack: CoreDataStack, count: Int) throws {
@@ -124,11 +167,28 @@ final class AppLaunchResolver {
         }
         try context.save()
         let shifts = ShiftStorage(stack: stack)
+        // The single-Job mutation scenario exercises Home swipe after restoration.
+        var calendar = Calendar(identifier: .gregorian)
+        guard let zone = TimeZone(identifier: "Europe/Stockholm") else {
+            throw CocoaError(.validationMissingMandatoryProperty)
+        }
+        calendar.timeZone = zone
+        let now = Date()
+        let currentMonthStart: Date?
+        if count == 1, !historyDetails {
+            guard let month = calendar.dateInterval(of: .month, for: now) else {
+                throw CocoaError(.validationMissingMandatoryProperty)
+            }
+            currentMonthStart = month.start
+        } else {
+            currentMonthStart = nil
+        }
         for (jobID, workType) in jobs {
             for day in 0..<2 {
                 let overnight = historyDetails && day == 1
-                let start = Date(timeIntervalSince1970: 1_791_446_400 + Double(day) * 86_400
-                                 + (overnight ? 13 * 3600 : 0))
+                let start = currentMonthStart?.addingTimeInterval(Double(day) * 7200)
+                    ?? Date(timeIntervalSince1970: 1_791_446_400 + Double(day) * 86_400
+                            + (overnight ? 13 * 3600 : 0))
                 let unpaidBreak = overnight
                     ? UnpaidBreak(start: start.addingTimeInterval(5400), end: start.addingTimeInterval(7200))
                     : nil

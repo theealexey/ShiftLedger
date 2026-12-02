@@ -3,6 +3,7 @@ import UIKit
 final class OverviewViewController: UIViewController {
     var onAddShift: (() -> Void)?
     var onShowSavedShifts: (() -> Void)?
+    var onShowArchivedShifts: (() -> Void)?
     var usesHomeComposition = false
     var onCheckPaycheck: ((PayCalculationPeriod) -> Void)?
     var onEditShift: ((Shift) -> Void)?
@@ -19,7 +20,16 @@ final class OverviewViewController: UIViewController {
     private var isResolvingDeletion = false
     private let overviewView = OverviewView(frame: .zero)
     private var historyCards: [UUID: OverviewView.ShiftCard]?
-    var showsShiftHistoryOnly = false
+    var historyScope: OverviewViewModel.HistoryScope?
+    var showsShiftHistoryOnly: Bool {
+        get { historyScope != nil }
+        set { historyScope = newValue ? .active : nil }
+    }
+
+    var archivedShiftCount: Int? {
+        guard case .content = viewModel.state else { return nil }
+        return viewModel.archivedShiftIDs.count
+    }
 
     init(
         viewModel: OverviewViewModel,
@@ -55,14 +65,17 @@ final class OverviewViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        if showsShiftHistoryOnly {
-            title = OverviewStrings.allShiftHistory
-            let tabTitle = String(localized: "tabs.shifts", table: "Localizable")
-            tabBarItem.title = tabTitle
-            navigationController?.tabBarItem.title = tabTitle
-            overviewView.accessibilityIdentifier = "shifts.screen"
-            overviewView.showsShiftHistoryOnly = true
-            viewModel.showsShiftHistoryOnly = true
+        if let historyScope {
+            let archived = historyScope == .archived
+            title = archived ? OverviewStrings.archivedShifts : OverviewStrings.activeShifts
+            if !archived {
+                let tabTitle = String(localized: "tabs.shifts", table: "Localizable")
+                tabBarItem.title = tabTitle
+                navigationController?.tabBarItem.title = tabTitle
+            }
+            overviewView.accessibilityIdentifier = archived ? "archive.shifts.screen" : "shifts.screen"
+            overviewView.showsShiftHistoryOnly = !archived
+            viewModel.historyScope = historyScope
             viewModel.historyDisplayLocale = displayLocale
         } else {
             let brand = OverviewNavigationBrandLabel()
@@ -72,6 +85,16 @@ final class OverviewViewController: UIViewController {
         bindView()
         historyCards = nil
         viewModel.load()
+        render()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        refreshArchiveMembership()
+    }
+
+    func refreshArchiveMembership() {
+        guard isViewLoaded, viewModel.refreshArchiveMembership() else { return }
         render()
     }
 
@@ -92,6 +115,7 @@ final class OverviewViewController: UIViewController {
     }
 
     private func bindView() {
+        overviewView.onShowArchivedShifts = { [weak self] in self?.onShowArchivedShifts?() }
         overviewView.onShowSavedShifts = { [weak self] in self?.onShowSavedShifts?() }
         overviewView.onPreviousPeriodTapped = { [weak self] in
             self?.viewModel.navigateToPreviousPeriod()
@@ -170,7 +194,8 @@ final class OverviewViewController: UIViewController {
 
     private func recentShift(_ id: UUID) -> (shift: Shift, index: Int)? {
         guard usesHomeComposition, case let .content(content) = viewModel.state,
-              let match = content.shiftHistoryBreakdowns.reversed().prefix(4).enumerated()
+              let match = content.shiftHistoryBreakdowns.reversed()
+                .filter({ !viewModel.archivedShiftIDs.contains($0.shift.id) }).prefix(4).enumerated()
                 .first(where: { $0.element.shift.id == id })
         else { return nil }
         return (match.element.shift, match.offset)
@@ -265,7 +290,10 @@ final class OverviewViewController: UIViewController {
             let history = viewModel.history
             do {
                 let cards = try cardsForVisibleHistory(history, content: content)
-                overviewView.renderHistoryOnly(cards, totalCount: history.totalCount, query: history.query)
+                overviewView.renderHistoryOnly(
+                    cards, totalCount: history.totalCount, query: history.query,
+                    scope: historyScope ?? .active
+                )
             } catch {
                 renderFailure(.calculation)
             }
@@ -303,7 +331,8 @@ final class OverviewViewController: UIViewController {
                 canNavigatePrevious: content.canNavigatePrevious,
                 canNavigateNext: content.canNavigateNext,
                 canCheckPaycheck: true,
-                perShiftSelection: content.showPeriodNavigation ? nil : content.selectedShiftID
+                perShiftSelection: content.showPeriodNavigation ? nil : content.selectedShiftID,
+                archivedShiftIDs: viewModel.archivedShiftIDs
             )
 
             if !usesHomeComposition, let selectedShiftID = content.selectedShiftID,

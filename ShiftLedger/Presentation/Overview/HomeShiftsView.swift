@@ -1,11 +1,13 @@
 import UIKit
 
 final class HomeShiftsView: UIStackView, UITableViewDataSource, UITableViewDelegate {
+    var onShowArchivedShifts: (() -> Void)?
     var onShowSavedShifts: (() -> Void)?
     var onEditShift: ((UUID) -> Void)?
     var onDeleteShift: ((UUID) -> Bool)?
 
     private let saved = HomeShiftButton(symbol: "briefcase")
+    private let archive = HomeShiftButton(symbol: "archivebox")
     private let recent = UITableView(frame: .zero, style: .plain)
     private let empty = UILabel()
     private let measuringRow = HomeShiftButton()
@@ -38,7 +40,7 @@ final class HomeShiftsView: UIStackView, UITableViewDataSource, UITableViewDeleg
         recent.delegate = self
         recent.accessibilityIdentifier = "home.recentShifts"
         recent.register(HomeRecentShiftCell.self, forCellReuseIdentifier: HomeRecentShiftCell.reuseID)
-        empty.text = OverviewStrings.noSavedShifts
+        empty.text = OverviewStrings.noActiveShifts
         empty.accessibilityIdentifier = "home.latestShifts.empty"
         empty.font = ShiftLedgerTypography.callout
         empty.adjustsFontForContentSizeCategory = true
@@ -48,6 +50,7 @@ final class HomeShiftsView: UIStackView, UITableViewDataSource, UITableViewDeleg
         measuringRow.accessibilityElementsHidden = true
         addSubview(measuringRow)
         addArrangedSubview(saved)
+        addArrangedSubview(archive)
         addArrangedSubview(heading)
         addArrangedSubview(recent)
         addArrangedSubview(empty)
@@ -60,7 +63,11 @@ final class HomeShiftsView: UIStackView, UITableViewDataSource, UITableViewDeleg
             view.measuredWidth = 0
             view.setNeedsLayout()
         }
-        setCustomSpacing(20, after: saved)
+        setCustomSpacing(20, after: archive)
+        archive.update(title: OverviewStrings.archivedShifts, value: "", details: [])
+        archive.accessibilityLabel = OverviewStrings.archivedShifts
+        archive.accessibilityIdentifier = "home.archivedShifts"
+        archive.addAction(UIAction { [weak self] _ in self?.onShowArchivedShifts?() }, for: .touchUpInside)
 
         saved.accessibilityIdentifier = "home.savedShifts"
         saved.addAction(UIAction { [weak self] _ in self?.onShowSavedShifts?() }, for: .touchUpInside)
@@ -71,10 +78,12 @@ final class HomeShiftsView: UIStackView, UITableViewDataSource, UITableViewDeleg
 
     func render(count: Int, recent cards: [OverviewView.ShiftCard]) {
         let countText = count.formatted()
-        saved.update(title: savedTitle, value: countText, details: [OverviewStrings.historyScope])
+        saved.update(title: savedTitle, value: countText, details: [OverviewStrings.historyScope, OverviewStrings.openActiveShifts])
         saved.accessibilityLabel = savedTitle
         saved.accessibilityValue = countText
-        saved.accessibilityHint = OverviewStrings.historyScope
+        saved.accessibilityHint = OverviewStrings.openActiveShifts
+        empty.text = count == 0 ? OverviewStrings.noSavedShifts : OverviewStrings.noActiveShifts
+        archive.isHidden = count == 0
 
         guard self.cards != cards else { return }
         self.cards = cards

@@ -126,6 +126,95 @@ struct MainCoordinatorTests {
         #expect(stacks[0].topViewController === home)
     }
 
+    @Test func homeArchiveShortcutReusesLedgerAndPreservesOpenEditor() throws {
+        let harness = try makeHarness(cycle: .perShift)
+        let sample = try makeShift()
+        let start = Date(timeIntervalSinceReferenceDate: -172_800)
+        let shift = try Shift(jobID: sample.jobID, workTypeID: sample.workTypeID,
+                              start: start, end: start.addingTimeInterval(3600))
+        harness.metrics.overviewShifts = [shift]
+        harness.coordinator.start()
+        let tabs = harness.coordinator.tabBarController
+        let stacks = try #require(tabs.viewControllers).compactMap { $0 as? UINavigationController }
+        let archive = stacks[2]
+        let landing = try #require(archive.topViewController as? ArchivedJobsViewController)
+        let shortcut = try #require(harness.overview.onShowArchivedShifts)
+        shortcut()
+        let ledger = try #require(archive.topViewController as? OverviewViewController)
+        #expect(tabs.selectedViewController === archive)
+        #expect(ledger.historyScope == .archived)
+        shortcut()
+        #expect(archive.viewControllers == [landing, ledger])
+
+        ledger.onEditShift?(shift)
+        let editor = try #require(archive.topViewController as? EditShiftViewController)
+        tabs.selectedViewController = stacks[0]
+        shortcut()
+        #expect(tabs.selectedViewController === archive)
+        #expect(archive.viewControllers == [landing, ledger, editor])
+        #expect(harness.metrics.editedShifts.map(\.id) == [shift.id])
+
+        _ = archive.popViewController(animated: false)
+        _ = archive.popViewController(animated: false)
+        let job = JobSelectionItem(id: UUID(), name: "Other job", currencyCode: "EUR",
+                                   timeZoneIdentifier: "Europe/Stockholm", isArchived: true)
+        let history = ArchivedJobHistoryViewController(content: .init(
+            identity: job, total: .zero, totalText: "€0", totalAccessibilityText: "€0",
+            showsRoundingExplanation: false, rows: []
+        ))
+        archive.pushViewController(history, animated: false)
+        tabs.selectedViewController = stacks[0]
+        shortcut()
+        let reopened = try #require(archive.topViewController as? OverviewViewController)
+        #expect(tabs.selectedViewController === archive)
+        #expect(reopened.historyScope == .archived)
+        #expect(archive.viewControllers == [landing, reopened])
+        #expect(stacks[0].topViewController === harness.overview)
+    }
+
+    @Test func archiveEditorMovesShiftBetweenListsAndKeepsItsNavigationStack() throws {
+        let harness = try makeHarness(cycle: .perShift)
+        let sample = try makeShift()
+        let oldStart = Date(timeIntervalSinceReferenceDate: -172_800)
+        let old = try Shift(jobID: sample.jobID, workTypeID: sample.workTypeID, start: oldStart,
+                            end: oldStart.addingTimeInterval(3600))
+        harness.metrics.overviewShifts = [old, sample]
+        harness.coordinator.start()
+        let stacks = try #require(harness.coordinator.tabBarController.viewControllers)
+            .compactMap { $0 as? UINavigationController }
+        let shifts = try #require(stacks[1].topViewController as? OverviewViewController)
+        shifts.loadViewIfNeeded()
+        let archive = try #require(stacks[2].topViewController as? ArchivedJobsViewController)
+        archive.onShowArchivedShifts?()
+        let ledger = try #require(stacks[2].topViewController as? OverviewViewController)
+        ledger.loadViewIfNeeded()
+        let rowID = "overview.shift.\(old.id.uuidString)"
+        #expect(findView(rowID, in: ledger.view) != nil)
+        #expect(findView(rowID, in: shifts.view) == nil)
+
+        ledger.onEditShift?(old)
+        let edit = try #require(stacks[2].topViewController as? EditShiftViewController)
+        let newStart = Date(timeIntervalSinceReferenceDate: 86_400)
+        let moved = try Shift(id: old.id, jobID: old.jobID, workTypeID: old.workTypeID,
+                              start: newStart, end: newStart.addingTimeInterval(3600))
+        harness.metrics.overviewShifts = [moved, sample]
+        edit.onSaved?(moved)
+        #expect(stacks[2].topViewController === ledger)
+        #expect(stacks[1].topViewController === shifts)
+        #expect(findView(rowID, in: ledger.view) == nil)
+        #expect(findView(rowID, in: shifts.view) != nil)
+
+        shifts.onEditShift?(moved)
+        let activeEdit = try #require(stacks[1].topViewController as? EditShiftViewController)
+        harness.metrics.overviewShifts = [old, sample]
+        activeEdit.onSaved?(old)
+        #expect(stacks[1].topViewController === shifts)
+        #expect(stacks[2].topViewController === ledger)
+        #expect(findView(rowID, in: shifts.view) == nil)
+        #expect(findView(rowID, in: ledger.view) != nil)
+        #expect(stacks[0].topViewController === harness.overview)
+    }
+
     @Test("Home counts all saved shifts and lists the four newest", arguments: [0, 1, 6])
     func homeRecentShiftCount(_ count: Int) throws {
         let harness = try makeHarness(cycle: .perShift)
@@ -531,6 +620,11 @@ struct MainCoordinatorTests {
         let suppliedJob = try #require(harness.metrics.addShiftJobs.last)
         #expect(suppliedJob == updatedJob)
         #expect(suppliedJob.workTypes.count == 2)
+
+        let homeStack = try #require(harness.overview.navigationController)
+        #expect(homeStack.topViewController is AddShiftViewController)
+        _ = homeStack.popViewController(animated: false)
+        #expect(homeStack.topViewController === harness.overview)
 
         let existingShift = try makeShift()
         harness.overview.onEditShift?(existingShift)

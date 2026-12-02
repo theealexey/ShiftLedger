@@ -13,6 +13,12 @@ enum OverviewStrings {
     static var shiftSectionPrefix: String {
         String(localized: "overview.shiftSection.prefix", table: "Localizable")
     }
+    static var activeShifts: String { String(localized: "shiftArchive.active.title") }
+    static var openActiveShifts: String { String(localized: "shiftArchive.openActive") }
+    static var noActiveShifts: String { String(localized: "shiftArchive.active.empty") }
+    static var archivedShifts: String { String(localized: "shiftArchive.archived.title") }
+    static var noArchivedShifts: String { String(localized: "shiftArchive.archived.empty") }
+
     static var allShiftHistory: String {
         String(localized: "overview.ledgerHistory.title", table: "Localizable")
     }

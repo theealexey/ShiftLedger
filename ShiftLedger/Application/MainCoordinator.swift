@@ -43,6 +43,16 @@ final class MainCoordinator {
     private let dependencies: Dependencies
     private let overviewViewController: OverviewViewController
     private lazy var shiftsViewController = dependencies.makeOverview(job)
+    private func makeArchivedShiftsViewController() -> OverviewViewController {
+        let controller = dependencies.makeOverview(job)
+        controller.historyScope = .archived
+        controller.onEditShift = { [weak self, weak controller] shift in
+            guard let self, let controller else { return }
+            self.navigate(to: .editShift(shift, from: controller))
+        }
+        return controller
+    }
+    private weak var archiveLanding: ArchivedJobsViewController?
     private lazy var shiftsNavigation = makeNavigationController()
     private lazy var archiveNavigation = makeNavigationController()
     private lazy var settingsNavigation = makeNavigationController()
@@ -104,10 +114,37 @@ final class MainCoordinator {
         tabBarController.setViewControllers(tabs.map { $0.0 }, animated: false)
     }
 
+    func refreshArchiveMembership() {
+        overviewViewController.refreshArchiveMembership()
+        shiftsViewController.refreshArchiveMembership()
+        archivedShiftsInStack?.refreshArchiveMembership()
+        archiveLanding?.updateArchivedShiftCount(overviewViewController.archivedShiftCount)
+    }
+
+    private var archivedShiftsInStack: OverviewViewController? {
+        archiveNavigation.viewControllers.compactMap { $0 as? OverviewViewController }
+            .first { $0.historyScope == .archived }
+    }
+
+    private func showArchivedShifts() {
+        // An existing ledger may have its editor on top. Retain the editor and its draft.
+        guard let landing = archiveLanding, archivedShiftsInStack == nil else { return }
+        if archiveNavigation.topViewController === landing {
+            archiveNavigation.pushViewController(makeArchivedShiftsViewController(), animated: true)
+        } else if archiveNavigation.topViewController is ArchivedJobHistoryViewController {
+            archiveNavigation.setViewControllers([landing, makeArchivedShiftsViewController()], animated: false)
+        }
+    }
+
     private func configureOverviewCallbacks() {
         overviewViewController.onShowSavedShifts = { [weak self] in
             guard let self else { return }
             self.tabBarController.selectedViewController = self.shiftsNavigation
+        }
+        overviewViewController.onShowArchivedShifts = { [weak self] in
+            guard let self else { return }
+            self.showArchivedShifts()
+            self.tabBarController.selectedViewController = self.archiveNavigation
         }
         overviewViewController.onAddShift = { [weak self] in
             self?.navigate(to: .addShift)
@@ -118,7 +155,7 @@ final class MainCoordinator {
         }
         overviewViewController.onRecentShiftDeleted = { [weak self] in
             guard let self else { return }
-            self.refreshShiftViews(from: self.overviewViewController, selecting: nil)
+            self.refreshShiftViews()
         }
         overviewViewController.onCheckPaycheck = { [weak self] period in
             self?.navigate(to: .actualGrossEntry(period))
@@ -160,6 +197,13 @@ final class MainCoordinator {
 
     private func installArchivedJobs() {
         let controller = ArchivedJobsViewController()
+        archiveLanding = controller
+        controller.onShowArchivedShifts = { [weak self] in self?.showArchivedShifts() }
+        controller.onWillAppear = { [weak self] in
+            guard let self else { return }
+            self.overviewViewController.loadViewIfNeeded()
+            self.refreshArchiveMembership()
+        }
         controller.onReload = { [weak self, weak controller] in
             guard let self, let controller else { return }
             do {
@@ -320,7 +364,11 @@ final class MainCoordinator {
     }
 
     private func showEditShift(_ shift: Shift, from origin: OverviewViewController) {
-        let stack = origin === overviewViewController ? navigationController : shiftsNavigation
+        guard shift.jobID == job.id,
+              let stack = origin.navigationController,
+              stack.topViewController === origin,
+              stack === navigationController || stack === shiftsNavigation || stack === archiveNavigation
+        else { return }
         let viewController = dependencies.makeEditShift(job, shift)
         viewController.onSaved = { [weak self, weak origin] updatedShift in
             guard let self, let origin else { return }
@@ -334,27 +382,33 @@ final class MainCoordinator {
     }
 
     private func completeShiftMutation(from origin: OverviewViewController, selecting id: UUID?) {
-        refreshShiftViews(from: origin, selecting: id)
-        let stack = origin === overviewViewController ? navigationController : shiftsNavigation
-        stack.popToViewController(origin, animated: true)
+        refreshShiftViews(selectingIn: origin, id: id)
+        origin.navigationController?.popToViewController(origin, animated: true)
     }
 
-    private func refreshShiftViews(from origin: OverviewViewController, selecting id: UUID?) {
-        if origin === overviewViewController {
-            overviewViewController.reload(selectingShiftID: id)
-            reloadShifts()
-        } else {
-            overviewViewController.reload()
-            shiftsViewController.reload(selectingShiftID: id)
-        }
+    private func refreshShiftViews(selectingIn origin: OverviewViewController? = nil, id: UUID? = nil) {
+        overviewViewController.reload()
+        reloadShifts(selectingIn: origin, id: id)
     }
 
-    private func reloadShifts(job: Job? = nil) {
+    private func reloadShifts(
+        job: Job? = nil, selectingIn origin: OverviewViewController? = nil, id: UUID? = nil
+    ) {
         if let job {
             shiftsViewController.reload(job: job)
         } else if shiftsViewController.isViewLoaded {
-            shiftsViewController.reload()
+            shiftsViewController.reload(selectingShiftID: origin === shiftsViewController ? id : nil)
         }
+        if let archivedShiftsViewController = archivedShiftsInStack {
+            if let job {
+                archivedShiftsViewController.reload(job: job)
+            } else {
+                archivedShiftsViewController.reload(
+                    selectingShiftID: origin === archivedShiftsViewController ? id : nil
+                )
+            }
+        }
+        archiveLanding?.updateArchivedShiftCount(overviewViewController.archivedShiftCount)
     }
 
     private func showActualGrossEntry(for period: PayCalculationPeriod) {
