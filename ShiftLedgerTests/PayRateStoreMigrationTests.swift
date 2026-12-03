@@ -49,7 +49,7 @@ struct PayRateStoreMigrationTests {
         #expect(try activeURL(reopened) == selected)
         #expect(try JobStorage(stack: reopened).load() == loaded)
         #expect(try ShiftStorage(stack: reopened).loadAll(forJobID: loaded.id) == shifts)
-        let backup = selected.deletingLastPathComponent().appendingPathComponent("backup/store.sqlite")
+        let backup = PayRateStoreMigrator.workspace(for: original).appendingPathComponent("active/backup/store.sqlite")
         let backupMetadata = try NSPersistentStoreCoordinator.metadataForPersistentStore(
             ofType: NSSQLiteStoreType, at: backup
         )
@@ -66,7 +66,7 @@ struct PayRateStoreMigrationTests {
         let active = workspace.appendingPathComponent("active/store.sqlite")
 
         await #expect(throws: Interrupted.before) {
-            try await PayRateStoreMigrator.resolve(original: original) { stage in
+            try await PayRateStoreMigrator.resolveV7(original: original) { stage in
                 if case .beforeActivation = stage { throw Interrupted.before }
             }
         }
@@ -77,18 +77,18 @@ struct PayRateStoreMigrationTests {
         }
         #expect(sourceCount == 1)
         await #expect(throws: Interrupted.after) {
-            try await PayRateStoreMigrator.resolve(original: original) { stage in
+            try await PayRateStoreMigrator.resolveV7(original: original) { stage in
                 switch stage {
                 case .beforeValidation: Issue.record("Validated staging was migrated again")
                 case .afterActivation: throw Interrupted.after
-                case .beforeSourceIntent, .beforeActivation: break
+                default: break
                 }
             }
         }
         #expect(!FileManager.default.fileExists(atPath: staged.path))
         let activeMetadata = try NSPersistentStoreCoordinator.metadataForPersistentStore(ofType: NSSQLiteStoreType, at: active)
         #expect((stagedMetadata[NSStoreUUIDKey] as? String) == (activeMetadata[NSStoreUUIDKey] as? String))
-        let opened = try await PayRateStoreMigrator.resolve(original: original) { _ in
+        let opened = try await PayRateStoreMigrator.resolveV7(original: original) { _ in
             Issue.record("Previously activated store entered migration")
         }
         #expect(opened == active)
@@ -157,7 +157,7 @@ struct PayRateStoreMigrationTests {
 
         if testCase != .valid {
             do {
-                _ = try await PayRateStoreMigrator.resolve(original: original)
+                _ = try await PayRateStoreMigrator.resolveV7(original: original)
                 Issue.record("Duplicate identity in the same scope was activated")
             } catch PayRateStoreMigrationError.validationFailed(let cause) {
                 guard case PayRateStoreMigrationError.invalidGraph(let entity) = cause else {
@@ -207,7 +207,7 @@ struct PayRateStoreMigrationTests {
         let backup = workspace.appendingPathComponent("staging/backup/store.sqlite")
 
         await #expect(throws: Interrupted.before) {
-            try await PayRateStoreMigrator.resolve(original: original) { stage in
+            try await PayRateStoreMigrator.resolveV7(original: original) { stage in
                 if case .beforeActivation = stage { throw Interrupted.before }
             }
         }
@@ -224,7 +224,7 @@ struct PayRateStoreMigrationTests {
         }
 
         do {
-            _ = try await PayRateStoreMigrator.resolve(original: original) { stage in
+            _ = try await PayRateStoreMigrator.resolveV7(original: original) { stage in
                 if case .beforeActivation = stage { Issue.record("Candidate reached activation") }
             }
             Issue.record("A changed candidate was activated")
@@ -252,7 +252,7 @@ struct PayRateStoreMigrationTests {
             fixture.storeURL.deletingLastPathComponent().appendingPathComponent("Fresh.sqlite")
         let staging = PayRateStoreMigrator.workspace(for: original).appendingPathComponent("staging")
         await #expect(throws: Interrupted.beforeSourceIntent) {
-            try await PayRateStoreMigrator.resolve(original: original) { stage in
+            try await PayRateStoreMigrator.resolveV7(original: original) { stage in
                 if case .beforeSourceIntent = stage { throw Interrupted.beforeSourceIntent }
             }
         }
@@ -288,7 +288,7 @@ struct PayRateStoreMigrationTests {
         }
         let originalBytes = try Data(contentsOf: stored)
         do {
-            _ = try await PayRateStoreMigrator.resolve(original: fixture.storeURL)
+            _ = try await PayRateStoreMigrator.resolveV7(original: fixture.storeURL)
             Issue.record("Ambiguous staging was activated")
         } catch PayRateStoreMigrationError.incompleteMigration {
             #expect(!FileManager.default.fileExists(atPath: workspace.appendingPathComponent("active").path))
@@ -302,7 +302,7 @@ struct PayRateStoreMigrationTests {
         defer { try? fixture.remove() }
         let original = fixture.storeURL
         do {
-            _ = try await PayRateStoreMigrator.resolve(original: original) { stage in
+            _ = try await PayRateStoreMigrator.resolveV7(original: original) { stage in
                 if case .beforeValidation(let url) = stage {
                     try Self.editRate(at: url, version: 7, amount: "1.004junk")
                 }
@@ -314,7 +314,7 @@ struct PayRateStoreMigrationTests {
         let active = PayRateStoreMigrator.workspace(for: original).appendingPathComponent("active", isDirectory: true)
         #expect(!FileManager.default.fileExists(atPath: active.path))
         await #expect(throws: Interrupted.before) {
-            try await PayRateStoreMigrator.resolve(original: original) { stage in
+            try await PayRateStoreMigrator.resolveV7(original: original) { stage in
                 if case .beforeValidation = stage { throw Interrupted.before }
             }
         }
@@ -322,7 +322,7 @@ struct PayRateStoreMigrationTests {
             try context.count(for: NSFetchRequest<NSFetchRequestResult>(entityName: "PayRateEntity"))
         }
         #expect(sourceCount == 3)
-        let selected = try await PayRateStoreMigrator.resolve(original: original)
+        let selected = try await PayRateStoreMigrator.resolveV7(original: original)
         #expect(selected.deletingLastPathComponent() == active)
     }
 
@@ -332,7 +332,7 @@ struct PayRateStoreMigrationTests {
         defer { try? fixture.remove() }
         try Self.editRate(at: fixture.storeURL, version: 1, amount: "0")
         do {
-            _ = try await PayRateStoreMigrator.resolve(original: fixture.storeURL)
+            _ = try await PayRateStoreMigrator.resolveV7(original: fixture.storeURL)
             Issue.record("Invalid legacy amount was activated")
         } catch PayRateStoreMigrationError.validationFailed(let cause) {
             #expect(cause as? PayRateDecimalCodec.Failure == .nonFiniteOrNonPositive)
@@ -350,7 +350,7 @@ struct PayRateStoreMigrationTests {
     private func invalidActiveSelectionNeverFallsBack(_ damage: SelectionDamage) async throws {
         let fixture = try LegacyCoreDataStoreFixture.make(payBasis: .fixedPerShift, payPeriod: .perShift)
         defer { try? fixture.remove() }
-        let selected = try await PayRateStoreMigrator.resolve(original: fixture.storeURL)
+        let selected = try await PayRateStoreMigrator.resolveV7(original: fixture.storeURL)
         let selector = selected.deletingLastPathComponent().appendingPathComponent("active-store")
         switch damage {
         case .missingSelector: try FileManager.default.removeItem(at: selector)
@@ -358,7 +358,7 @@ struct PayRateStoreMigrationTests {
         case .missingStore: try FileManager.default.removeItem(at: selected)
         }
         do {
-            _ = try await PayRateStoreMigrator.resolve(original: fixture.storeURL)
+            _ = try await PayRateStoreMigrator.resolveV7(original: fixture.storeURL)
             Issue.record("Invalid active selection opened a store")
         } catch PayRateStoreMigrationError.invalidSelection(let actual) {
             #expect(damage != .missingStore)
@@ -393,6 +393,216 @@ struct PayRateStoreMigrationTests {
         defer { try? close(active) }
         #expect(try activeURL(active) == selected)
         #expect(try JobStorage(stack: active).load()?.soleWorkType?.payRates.last == newRate)
+    }
+
+    @Test
+    func v8UsesSelectedV7IncludingPostActivationFinancialWrites() async throws {
+        let fixture = try LegacyCoreDataStoreFixture.make(payBasis: .fixedPerShift, payPeriod: .perShift)
+        defer { try? fixture.remove() }
+        let original = fixture.storeURL
+        let v7 = try await PayRateStoreMigrator.resolveV7(original: original)
+        let id = UUID()
+        let rateID = UUID()
+        let amount = "1.00412345678901234567890123456789"
+        let dates = ISO8601DateFormatter()
+        let start = try #require(dates.date(from: "2030-01-03T10:00:00Z"))
+        let end = start.addingTimeInterval(5400)
+        let breakStart = start.addingTimeInterval(900)
+        let breakEnd = breakStart.addingTimeInterval(1800)
+        let jobID = fixture.identifiers.job
+        let typeID = jobID
+        try Self.withStore(at: v7, version: 7) { context in
+            let job = try #require(try context.fetch(NSFetchRequest<JobEntity>(entityName: "JobEntity")).first)
+            let type = try #require(try context.fetch(NSFetchRequest<WorkTypeEntity>(entityName: "WorkTypeEntity")).first)
+            let rate = try Self.insert(PayRateV7Entity.self, named: "PayRateEntity", in: context)
+            rate.id = rateID
+            rate.amount = amount
+            let timeZone = try #require(TimeZone(identifier: job.timeZoneIdentifier))
+            rate.effectiveFrom = try LocalDate(year: 2030, month: 1, day: 2).startOfDay(in: timeZone)
+            rate.job = job
+            rate.workType = type
+            let shift = try Self.insert(ShiftEntity.self, named: "ShiftEntity", in: context)
+            shift.id = id
+            shift.start = start
+            shift.end = end
+            shift.unpaidBreakStart = breakStart
+            shift.unpaidBreakEnd = breakEnd
+            shift.job = job
+            shift.workType = type
+            try context.save()
+        }
+        let staleCount = try fixture.inspect { context in
+            try context.count(for: NSFetchRequest<NSFetchRequestResult>(entityName: "ShiftEntity"))
+        }
+        #expect(staleCount == 3)
+        let expectedRate = try PayRateDecimalCodec.decode(amount)
+        let expectedIDs: Set<UUID> = [id, fixture.identifiers.sameDayShift,
+                                      fixture.identifiers.shiftWithBreak, fixture.identifiers.overnightShift]
+        let store = try await CoreDataStack.load(storeURL: original)
+        let selected = try activeURL(store)
+        #expect(selected != v7)
+        #expect(selected.deletingLastPathComponent().lastPathComponent == "active-v8")
+        let job = try #require(try JobStorage(stack: store).load())
+        let storage = ShiftStorage(stack: store)
+        let period = PayCalculationPeriod.perShift(shiftID: id)
+        let reported = try ActualGross(amount: 2)
+        func verify(_ rows: [Shift], disposition: ShiftArchiveDisposition) throws {
+            #expect(Set(rows.map(\.id)) == expectedIDs)
+            let shift = try #require(rows.first { $0.id == id })
+            #expect(shift.jobID == jobID)
+            #expect(shift.workTypeID == typeID)
+            #expect(shift.start == start)
+            #expect(shift.end == end)
+            #expect(shift.unpaidBreak == UnpaidBreak(start: breakStart, end: breakEnd))
+            #expect(shift.paidDuration == 3600)
+            #expect(shift.archiveDisposition == disposition)
+            let comparison = try job.paycheckComparison(for: period, actualGross: reported, from: rows)
+            #expect(comparison.expected.period == period)
+            #expect(comparison.expected.expectedGross == expectedRate)
+            #expect(comparison.difference == Decimal(string: "0.99587654321098765432109876543211"))
+            let item = try #require(comparison.expected.shiftBreakdowns.first)
+            #expect(item.appliedPayRate.id == rateID)
+            #expect(try PayRateDecimalCodec.encode(item.appliedPayRate.amount) == amount)
+            #expect(item.basePay == expectedRate)
+        }
+        try verify(storage.loadAll(forJobID: jobID), disposition: .automatic)
+        try storage.changeArchiveDisposition(.archive, shiftID: id, jobID: jobID, now: end)
+        try verify(storage.loadAll(forJobID: jobID), disposition: .forceArchived)
+        try storage.changeArchiveDisposition(.restore, shiftID: id, jobID: jobID, now: end)
+        try verify(storage.loadAll(forJobID: jobID), disposition: .forceActive)
+        try close(store)
+
+        let reopened = try await CoreDataStack.load(storeURL: original)
+        defer { try? close(reopened) }
+        #expect(try activeURL(reopened) == selected)
+        try verify(ShiftStorage(stack: reopened).loadAll(forJobID: jobID), disposition: .forceActive)
+
+        let export = original.deletingLastPathComponent().appendingPathComponent("V7-export.sqlite")
+        try await PayRateStoreMigrator.restoreBackup(original: original, to: export)
+        try Self.withStore(at: export, version: 7) { context in
+            let rows = try context.fetch(NSFetchRequest<ShiftEntity>(entityName: "ShiftEntity"))
+            let rates = try context.fetch(NSFetchRequest<PayRateV7Entity>(entityName: "PayRateEntity"))
+            #expect(Set(rows.map(\.id)) == expectedIDs)
+            #expect(rates.first { $0.id == rateID }?.amount == amount)
+        }
+        // The V7 export is also a standalone original without a selector.
+        let exported = try await CoreDataStack.load(storeURL: export)
+        defer { try? close(exported) }
+        try verify(ShiftStorage(stack: exported).loadAll(forJobID: jobID), disposition: .automatic)
+        do {
+            try await PayRateStoreMigrator.restoreBackup(original: original, to: export)
+            Issue.record("Backup export overwrote an occupied destination")
+        } catch PayRateStoreMigrationError.recoveryDestinationOccupied(let url) { #expect(url == export) }
+    }
+
+    private enum V8Interruption: CaseIterable, Error, Equatable {
+        case intent, backup, candidate, validation, validated, activation, activated
+
+        func matches(_ checkpoint: PayRateStoreMigrator.Checkpoint) -> Bool {
+            switch (self, checkpoint) {
+            case (.intent, .beforeV8SourceIntent), (.backup, .duringV8Backup),
+                 (.candidate, .duringV8CandidateCreation), (.validation, .beforeV8Validation),
+                 (.validated, .afterV8Validation), (.activation, .beforeV8Activation),
+                 (.activated, .afterV8Activation): true
+            default: false
+            }
+        }
+    }
+
+    @Test(arguments: V8Interruption.allCases)
+    private func v8ResumesAtEachCheckpoint(_ interruption: V8Interruption) async throws {
+        let fixture = try LegacyCoreDataStoreFixture.make(payBasis: .fixedPerShift, payPeriod: .perShift)
+        defer { try? fixture.remove() }
+        let v7 = try await PayRateStoreMigrator.resolveV7(original: fixture.storeURL)
+        let candidate = PayRateStoreMigrator.workspace(for: fixture.storeURL)
+            .appendingPathComponent("staging-v8/store.sqlite")
+        await #expect(throws: interruption) {
+            try await PayRateStoreMigrator.resolve(original: fixture.storeURL) { stage in
+                if interruption.matches(stage) {
+                    if interruption == .candidate {
+                        try Data("interrupted SQLite copy".utf8).write(to: candidate)
+                    }
+                    throw interruption
+                }
+            }
+        }
+        let stack = try await CoreDataStack.load(storeURL: fixture.storeURL)
+        defer { try? close(stack) }
+        #expect(try activeURL(stack).deletingLastPathComponent().lastPathComponent == "active-v8")
+        #expect(FileManager.default.fileExists(atPath: v7.path))
+        let rows = try ShiftStorage(stack: stack).loadAll(forJobID: fixture.identifiers.job)
+        #expect(rows.count == 3)
+        #expect(rows.allSatisfy { $0.archiveDisposition == .automatic })
+    }
+
+    @Test(arguments: [false, true])
+    func v8RejectsChangedSourceOrCorruptedValidatedCandidate(_ changeSource: Bool) async throws {
+        let fixture = try LegacyCoreDataStoreFixture.make(payBasis: .fixedPerShift, payPeriod: .perShift)
+        defer { try? fixture.remove() }
+        let v7 = try await PayRateStoreMigrator.resolveV7(original: fixture.storeURL)
+        await #expect(throws: V8Interruption.activation) {
+            try await PayRateStoreMigrator.resolve(original: fixture.storeURL) { stage in
+                if case .beforeV8Activation = stage { throw V8Interruption.activation }
+            }
+        }
+        let workspace = PayRateStoreMigrator.workspace(for: fixture.storeURL)
+        if changeSource {
+            try Self.editRate(at: v7, version: 7, amount: "999.125")
+        } else {
+            try Self.withStore(at: workspace.appendingPathComponent("staging-v8/store.sqlite"), version: 8) { context in
+                let shift = try #require(try context.fetch(NSFetchRequest<ShiftEntity>(entityName: "ShiftEntity")).first)
+                shift.archiveDisposition = "forceActive"
+                try context.save()
+            }
+        }
+        do {
+            _ = try await PayRateStoreMigrator.resolve(original: fixture.storeURL)
+            Issue.record("Published a mismatched candidate")
+        } catch PayRateStoreMigrationError.destinationDiffers {
+            #expect(changeSource)
+        } catch PayRateStoreMigrationError.validationFailed(let error) {
+            #expect(!changeSource)
+            guard case PayRateStoreMigrationError.invalidGraph("ShiftEntity.archiveDisposition") = error else {
+                throw error
+            }
+        }
+        #expect(!FileManager.default.fileExists(atPath: workspace.appendingPathComponent("active-v8").path))
+        #expect(FileManager.default.fileExists(atPath: v7.path))
+    }
+
+    @Test(arguments: ["active-store", "store.sqlite", ""])
+    func v8NeverFallsBackAfterPublication(_ component: String) async throws {
+        let fixture = try LegacyCoreDataStoreFixture.make(payBasis: .fixedPerShift, payPeriod: .perShift)
+        defer { try? fixture.remove() }
+        let selected = try await PayRateStoreMigrator.resolve(original: fixture.storeURL)
+        let active = selected.deletingLastPathComponent()
+        let removed = component.isEmpty ? active : active.appendingPathComponent(component)
+        try FileManager.default.removeItem(at: removed)
+        do {
+            _ = try await PayRateStoreMigrator.resolve(original: fixture.storeURL)
+            Issue.record("Fell back from a damaged V8")
+        } catch PayRateStoreMigrationError.invalidSelection(let url) {
+            #expect(component == "active-store")
+            #expect(url == removed)
+        } catch PayRateStoreMigrationError.selectedStoreMissing(let url) {
+            #expect(component != "active-store")
+            #expect(url == removed)
+        }
+    }
+
+    @Test
+    func interruptedV7GenerationCompletesBeforeV8() async throws {
+        let fixture = try LegacyCoreDataStoreFixture.make(payBasis: .fixedPerShift, payPeriod: .perShift)
+        defer { try? fixture.remove() }
+        await #expect(throws: Interrupted.before) {
+            try await PayRateStoreMigrator.resolveV7(original: fixture.storeURL) { stage in
+                if case .beforeActivation = stage { throw Interrupted.before }
+            }
+        }
+        let stack = try await CoreDataStack.load(storeURL: fixture.storeURL)
+        defer { try? close(stack) }
+        #expect(try activeURL(stack).deletingLastPathComponent().lastPathComponent == "active-v8")
+        #expect(try ShiftStorage(stack: stack).loadAll(forJobID: fixture.identifiers.job).count == 3)
     }
 
     private func makeSource(version: Int, fixture: LegacyCoreDataStoreFixture.Store) throws -> URL {

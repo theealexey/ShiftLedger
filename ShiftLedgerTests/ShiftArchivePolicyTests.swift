@@ -18,16 +18,23 @@ struct ShiftArchivePolicyTests {
         let dates = ISO8601DateFormatter()
         let zone = try #require(TimeZone(identifier: "America/New_York"))
         let instant = try #require(dates.date(from: now))
-        let shift = try Shift(
-            jobID: UUID(), workTypeID: UUID(),
-            start: #require(dates.date(from: start)), end: #require(dates.date(from: end))
-        )
-        let policy = try #require(ShiftArchivePolicy(timeZone: zone, now: instant))
-        #expect(policy.isArchived(shift) == archived)
-        #expect(policy.isArchived(shift) == archived)
-        if archived {
-            let rolledBack = try #require(ShiftArchivePolicy(timeZone: zone, now: shift.start))
-            #expect(!rolledBack.isArchived(shift))
+        let first = try #require(dates.date(from: start))
+        let last = try #require(dates.date(from: end))
+        let dispositions: [ShiftArchiveDisposition] = [.automatic, .forceArchived, .forceActive]
+        for disposition in dispositions {
+            let shift = try Shift(
+                jobID: UUID(), workTypeID: UUID(), start: first, end: last, archiveDisposition: disposition
+            )
+            for enabled in [true, false] {
+                let policy = try #require(ShiftArchivePolicy(
+                    timeZone: zone, now: instant, automaticArchivingEnabled: enabled
+                ))
+                #expect(policy.isArchived(shift) == (disposition == .forceArchived || (disposition == .automatic && enabled && archived)))
+                let rolledBack = try #require(ShiftArchivePolicy(
+                    timeZone: zone, now: first.addingTimeInterval(-1), automaticArchivingEnabled: enabled
+                ))
+                #expect(rolledBack.isArchived(shift) == (disposition == .forceArchived))
+            }
         }
     }
 

@@ -46,6 +46,7 @@ final class MainCoordinator {
     private func makeArchivedShiftsViewController() -> OverviewViewController {
         let controller = dependencies.makeOverview(job)
         controller.historyScope = .archived
+        connectShiftArchiveRefresh(to: controller)
         controller.onEditShift = { [weak self, weak controller] shift in
             guard let self, let controller else { return }
             self.navigate(to: .editShift(shift, from: controller))
@@ -72,6 +73,7 @@ final class MainCoordinator {
         overviewViewController = dependencies.makeOverview(job)
 
         overviewViewController.usesHomeComposition = true
+        connectShiftArchiveRefresh(to: overviewViewController)
         configureOverviewCallbacks()
     }
 
@@ -80,6 +82,7 @@ final class MainCoordinator {
         guard tabBarController.viewControllers == nil else { return }
         navigate(to: .overview)
         shiftsViewController.showsShiftHistoryOnly = true
+        connectShiftArchiveRefresh(to: shiftsViewController)
         shiftsViewController.onEditShift = { [weak self] shift in
             guard let self else { return }
             self.navigate(to: .editShift(shift, from: self.shiftsViewController))
@@ -390,6 +393,18 @@ final class MainCoordinator {
     private func completeShiftMutation(from origin: OverviewViewController, selecting id: UUID?) {
         refreshShiftViews(selectingIn: origin, id: id)
         origin.navigationController?.popToViewController(origin, animated: true)
+    }
+
+    private func connectShiftArchiveRefresh(to controller: OverviewViewController) {
+        controller.onShiftArchiveChanged = { [weak self] now in
+            guard let self else { return false }
+            var controllers = [overviewViewController]
+            if shiftsViewController.isViewLoaded { controllers.append(shiftsViewController) }
+            if let archived = archivedShiftsInStack { controllers.append(archived) }
+            let reloaded = controllers.map { $0.reloadAfterShiftArchiveChange(at: now) }
+            archiveLanding?.updateArchivedShiftCount(overviewViewController.archivedShiftCount)
+            return reloaded.allSatisfy { $0 }
+        }
     }
 
     private func refreshShiftViews(selectingIn origin: OverviewViewController? = nil, id: UUID? = nil) {

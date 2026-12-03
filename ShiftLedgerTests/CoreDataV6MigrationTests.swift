@@ -34,12 +34,12 @@ struct CoreDataV6MigrationTests {
         let shifts: [Shift]
     }
 
-    @Test("Compiled current model is V7 and the historical V5 to V6 mapping is inferable")
-    func compiledModelIsV7() throws {
+    @Test("Compiled current model is V8 and the historical V5 to V6 mapping is inferable")
+    func compiledModelIsV8() throws {
         let v5 = try model(named: "ShiftLedgerV5")
         let v6 = try model(named: "ShiftLedgerV6")
         let current = try #require(NSManagedObjectModel(contentsOf: modelPackageURL()))
-        #expect(current.entityVersionHashesByName == (try model(named: "ShiftLedgerV7")).entityVersionHashesByName)
+        #expect(current.entityVersionHashesByName == (try model(named: "ShiftLedgerV8")).entityVersionHashesByName)
         #expect(current.entitiesByName["PayRateEntity"]?.attributesByName["amount"]?.attributeType == .stringAttributeType)
         #expect(v6.entitiesByName["PayRateEntity"]?.attributesByName["amount"]?.attributeType == .decimalAttributeType)
         let job = try #require(current.entitiesByName["JobEntity"])
@@ -56,7 +56,7 @@ struct CoreDataV6MigrationTests {
         _ = try NSMappingModel.inferredMappingModel(forSourceModel: v5, destinationModel: v6)
     }
 
-    @Test("Populated V5 SQLite preserves its complete graph and exact payroll in V7 and after reopen",
+    @Test("Populated V5 SQLite preserves its complete graph and exact payroll in V8 and after reopen",
           arguments: Cycle.allCases)
     func migratesPopulatedV5AndReopens(_ cycle: Cycle) async throws {
         let storeURL = try temporaryStoreURL()
@@ -96,12 +96,12 @@ struct CoreDataV6MigrationTests {
         let selected = try #require(reopened.viewContext.persistentStoreCoordinator?.persistentStores.first?.url)
         let newMetadata = try NSPersistentStoreCoordinator.metadataForPersistentStore(
             ofType: NSSQLiteStoreType, at: selected)
-        #expect(try model(named: "ShiftLedgerV7").isConfiguration(
+        #expect(try model(named: "ShiftLedgerV8").isConfiguration(
             withName: nil, compatibleWithStoreMetadata: newMetadata))
     }
 
-    @Test("Fresh V7 production single-Job save keeps nil name and false archive state across reopen")
-    func freshV7StoreAndReopen() async throws {
+    @Test("Fresh V8 production single-Job save keeps nil name and false archive state across reopen")
+    func freshV8StoreAndReopen() async throws {
         let storeURL = try temporaryStoreURL()
         var coordinators: [NSPersistentStoreCoordinator] = []
         defer { cleanup(coordinators, storeURL: storeURL) }
@@ -127,7 +127,13 @@ struct CoreDataV6MigrationTests {
         before: [String: [UUID: Record]], expectedAmounts: [Decimal], expectedGross: [Decimal]
     ) throws {
         try verifyJobMetadata(stack, expectedJob: fixture.job)
-        #expect(try snapshot(in: stack.viewContext) == before)
+        var expectedGraph = before
+        expectedGraph["ShiftEntity"] = try #require(before["ShiftEntity"]).mapValues { record in
+            var values = record.values
+            values["archiveDisposition"] = .string("automatic")
+            return Record(values: values)
+        }
+        #expect(try snapshot(in: stack.viewContext) == expectedGraph)
         let job = try #require(try JobStorage(stack: stack).load())
         let shifts = try ShiftStorage(stack: stack).loadAll(forJobID: fixture.job.id)
         #expect(shifts == fixture.shifts)
@@ -149,8 +155,8 @@ struct CoreDataV6MigrationTests {
             JobCatalogEntry(job: expectedJob, name: nil, isArchived: false)
         ])
         let current = try #require(stack.viewContext.persistentStoreCoordinator?.managedObjectModel)
-        let v7 = try model(named: "ShiftLedgerV7")
-        #expect(current.entityVersionHashesByName == v7.entityVersionHashesByName)
+        let v8 = try model(named: "ShiftLedgerV8")
+        #expect(current.entityVersionHashesByName == v8.entityVersionHashesByName)
     }
 
     // Read every historical attribute and both sides of every relationship as value data.

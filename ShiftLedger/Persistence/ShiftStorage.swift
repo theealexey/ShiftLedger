@@ -26,6 +26,7 @@ enum ShiftStorageError: Error {
             expectedJobID: UUID,
             actualJobID: UUID
         )
+        case invalidArchiveDisposition(shiftID: UUID, rawValue: String?)
         case invalidBreakPair
         case invalidShift(underlying: ShiftValidationError)
     }
@@ -38,6 +39,8 @@ enum ShiftStorageError: Error {
     case workTypeArchived(workTypeID: UUID)
     case shiftNotFound(shiftID: UUID)
     case duplicateShift
+    case unfinishedShift(shiftID: UUID)
+    case invalidArchiveCalendar(jobID: UUID)
     case overlappingShift
     case fetchFailed(underlying: Error)
     case saveFailed(underlying: Error)
@@ -50,6 +53,12 @@ private enum ShiftManagedObjectCreationError: Error {
 
 @MainActor
 final class ShiftStorage {
+    enum ArchiveAction {
+        case archive
+        case restore
+        case resetToAutomatic
+    }
+
     private let context: NSManagedObjectContext
 
     init(stack: CoreDataStack) {
@@ -92,6 +101,7 @@ final class ShiftStorage {
 
         let entity = ShiftEntity(entity: entityDescription, insertInto: context)
         entity.id = shift.id
+        entity.archiveDisposition = ShiftArchiveDisposition.automatic.rawValue
         entity.start = shift.start
         entity.end = shift.end
         entity.unpaidBreakStart = shift.unpaidBreak?.start
@@ -157,10 +167,48 @@ final class ShiftStorage {
         try validateWritable(job)
         _ = try workTypes(for: job)
         let target = try uniqueShift(id: shiftID, for: job)
-        _ = try validatedWorkType(of: target, job: job)
+        _ = try makeShift(from: target, job: job)
 
         context.delete(target)
 
+        do {
+            try context.save()
+        } catch {
+            context.rollback()
+            throw ShiftStorageError.saveFailed(underlying: error)
+        }
+    }
+
+    func changeArchiveDisposition(
+        _ action: ArchiveAction, shiftID: UUID, jobID: UUID, now: Date
+    ) throws {
+        guard !context.hasChanges else { throw ShiftStorageError.pendingContextChanges }
+        let job = try job(id: jobID)
+        try validateWritable(job)
+        _ = try workTypes(for: job)
+        let target = try uniqueShift(id: shiftID, for: job)
+        let shift = try makeShift(from: target, job: job)
+
+        let disposition: ShiftArchiveDisposition
+        switch action {
+        case .resetToAutomatic:
+            disposition = .automatic
+        case .archive, .restore:
+            guard let zone = TimeZone(identifier: job.timeZoneIdentifier),
+                  let policy = ShiftArchivePolicy(timeZone: zone, now: now)
+            else { throw ShiftStorageError.invalidArchiveCalendar(jobID: jobID) }
+            let archived = policy.isArchived(shift)
+            if action == .archive {
+                guard !archived else { return }
+                guard shift.end <= now else { throw ShiftStorageError.unfinishedShift(shiftID: shiftID) }
+                disposition = .forceArchived
+            } else {
+                guard archived else { return }
+                disposition = .forceActive
+            }
+        }
+        guard disposition != shift.archiveDisposition else { return }
+        target.archiveDisposition = disposition.rawValue
         do {
             try context.save()
         } catch {
@@ -379,6 +427,12 @@ final class ShiftStorage {
 
     private func makeShift(from entity: ShiftEntity, job: JobEntity) throws -> Shift {
         let workType = try validatedWorkType(of: entity, job: job)
+        let rawDisposition = entity.archiveDisposition
+        guard let rawDisposition, let disposition = ShiftArchiveDisposition(rawValue: rawDisposition) else {
+            throw ShiftStorageError.corruptedData(.invalidArchiveDisposition(
+                shiftID: entity.id, rawValue: rawDisposition
+            ))
+        }
         let unpaidBreak: UnpaidBreak?
 
         switch (entity.unpaidBreakStart, entity.unpaidBreakEnd) {
@@ -397,7 +451,8 @@ final class ShiftStorage {
                 workTypeID: workType.id,
                 start: entity.start,
                 end: entity.end,
-                unpaidBreak: unpaidBreak
+                unpaidBreak: unpaidBreak,
+                archiveDisposition: disposition
             )
         } catch {
             throw ShiftStorageError.corruptedData(.invalidShift(underlying: error))

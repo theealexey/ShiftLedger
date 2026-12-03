@@ -215,6 +215,36 @@ struct MainCoordinatorTests {
         #expect(stacks[0].topViewController === harness.overview)
     }
 
+    @Test func manualArchiveReloadsOpenListsWithoutReadingTheirClocksOrChangingStacks() throws {
+        let harness = try makeHarness(cycle: .scheduled(.calendarMonthly))
+        let shift = try makeShift()
+        harness.metrics.overviewShifts = [shift]
+        harness.coordinator.start()
+        harness.overview.loadViewIfNeeded()
+        let tabs = harness.coordinator.tabBarController
+        let stacks = try #require(tabs.viewControllers).compactMap { $0 as? UINavigationController }
+        let shifts = try #require(stacks[1].topViewController as? OverviewViewController)
+        shifts.loadViewIfNeeded()
+        let landing = try #require(stacks[2].topViewController as? ArchivedJobsViewController)
+        landing.onShowArchivedShifts?()
+        let archive = try #require(stacks[2].topViewController as? OverviewViewController)
+        archive.loadViewIfNeeded()
+        let savedStacks = stacks.map(\.viewControllers)
+        let readCount = harness.metrics.overviewClockReads
+        let archived = try Shift(id: shift.id, jobID: shift.jobID, workTypeID: shift.workTypeID,
+                                 start: shift.start, end: shift.end, archiveDisposition: .forceArchived)
+        harness.metrics.overviewShifts = [archived]
+        let refresh = try #require(archive.onShiftArchiveChanged)
+        #expect(refresh(shift.end))
+        #expect(harness.metrics.overviewClockReads == readCount)
+        #expect(harness.overview.archivedShiftCount == 1)
+        let rowID = "overview.shift.\(shift.id.uuidString)"
+        #expect(findView(rowID, in: archive.view) != nil)
+        #expect(findView(rowID, in: shifts.view) == nil)
+        #expect(findView("\(rowID).restore", in: archive.view) == nil)
+        #expect(stacks.map(\.viewControllers) == savedStacks)
+    }
+
     @Test("Home counts all saved shifts and lists the four newest", arguments: [0, 1, 6])
     func homeRecentShiftCount(_ count: Int) throws {
         let harness = try makeHarness(cycle: .perShift)
@@ -826,7 +856,10 @@ struct MainCoordinatorTests {
                     if countsOverviewLoads { metrics.overviewLoadCount += 1 }
                     return metrics.overviewShifts
                 },
-                currentDate: { Date(timeIntervalSinceReferenceDate: 0) }
+                currentDate: {
+                    metrics.overviewClockReads += 1
+                    return Date(timeIntervalSinceReferenceDate: 0)
+                }
             ),
             currencyCode: job.currencyCode,
             timeZoneIdentifier: job.timeZoneIdentifier,
@@ -1076,6 +1109,7 @@ private final class Harness {
 @MainActor
 private final class Metrics {
     var overviewLoadCount = 0
+    var overviewClockReads = 0
     var overviewShifts: [Shift] = []
     var addShiftJobs: [Job] = []
     var workTypesInputs: [[WorkType]] = []

@@ -13,6 +13,12 @@ enum ShiftValidationError: Error, Equatable {
     case breakConsumesEntireShift
 }
 
+enum ShiftArchiveDisposition: String, Sendable {
+    case automatic
+    case forceArchived
+    case forceActive
+}
+
 struct Shift: Equatable, Identifiable {
     static let maximumDuration: TimeInterval = 48 * 60 * 60
 
@@ -22,6 +28,7 @@ struct Shift: Equatable, Identifiable {
     let start: Date
     let end: Date
     let unpaidBreak: UnpaidBreak?
+    let archiveDisposition: ShiftArchiveDisposition
 
     var paidDuration: TimeInterval {
         let totalDuration = end.timeIntervalSince(start)
@@ -38,7 +45,8 @@ struct Shift: Equatable, Identifiable {
         workTypeID: UUID,
         start: Date,
         end: Date,
-        unpaidBreak: UnpaidBreak? = nil
+        unpaidBreak: UnpaidBreak? = nil,
+        archiveDisposition: ShiftArchiveDisposition = .automatic
     ) throws(ShiftValidationError) {
         guard start < end else {
             throw ShiftValidationError.startNotBeforeEnd
@@ -69,6 +77,7 @@ struct Shift: Equatable, Identifiable {
         self.start = start
         self.end = end
         self.unpaidBreak = unpaidBreak
+        self.archiveDisposition = archiveDisposition
     }
 
     func overlaps(with other: Shift) -> Bool {

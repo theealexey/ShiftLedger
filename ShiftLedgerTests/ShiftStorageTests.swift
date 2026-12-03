@@ -1607,6 +1607,199 @@ struct ShiftStorageTests {
         #expect(!reopened.viewContext.hasChanges)
     }
 
+    @Test
+    func manualArchivePersistsAcrossEditReopenRestoreAndReset() async throws {
+        let url = try makeTemporaryStoreURL()
+        var stacks: [CoreDataStack] = []
+        defer { removeTemporaryStoreDirectory(for: url, stacks: stacks) }
+        let stack = try await makeStack(storeURL: url, stacks: &stacks)
+        let job = try makeJob()
+        try JobStorage(stack: stack).save(job)
+        let original = try makeShift()
+        let proposed = try Shift(
+            id: original.id, jobID: job.id, workTypeID: original.workTypeID,
+            start: original.start, end: original.end, archiveDisposition: .forceActive
+        )
+        let storage = ShiftStorage(stack: stack)
+        try storage.save(proposed, forJobID: job.id)
+        #expect(try storage.loadAll(forJobID: job.id) == [original])
+        do {
+            try storage.changeArchiveDisposition(.archive, shiftID: original.id, jobID: job.id,
+                                                 now: original.end.addingTimeInterval(-1))
+            Issue.record("Archived an unfinished shift")
+        } catch ShiftStorageError.unfinishedShift(let id) { #expect(id == original.id) }
+        try storage.changeArchiveDisposition(.archive, shiftID: original.id, jobID: job.id, now: original.end)
+
+        let laterStart = original.start.addingTimeInterval(35 * 86_400)
+        let laterEnd = original.end.addingTimeInterval(35 * 86_400)
+        let edit = try Shift(id: original.id, jobID: job.id, workTypeID: original.workTypeID, start: laterStart, end: laterEnd)
+        try storage.update(edit, forJobID: job.id)
+        #expect(try storage.loadAll(forJobID: job.id).first?.archiveDisposition == .forceArchived)
+        #expect(try storage.loadAll(forJobID: job.id).first?.start == laterStart)
+        try close(stack)
+
+        let reopened = try await makeStack(storeURL: url, stacks: &stacks)
+        let reopenedStorage = ShiftStorage(stack: reopened)
+        let archived = try #require(try reopenedStorage.loadAll(forJobID: job.id).first)
+        #expect(archived.archiveDisposition == .forceArchived)
+        let later = laterEnd.addingTimeInterval(40 * 86_400)
+        try reopenedStorage.changeArchiveDisposition(.resetToAutomatic, shiftID: original.id, jobID: job.id, now: later)
+        let automatic = try #require(try reopenedStorage.loadAll(forJobID: job.id).first)
+        #expect(automatic.archiveDisposition == .automatic)
+        let zone = try #require(TimeZone(identifier: job.timeZoneIdentifier))
+        #expect(try #require(ShiftArchivePolicy(timeZone: zone, now: later)).isArchived(automatic))
+        try reopenedStorage.changeArchiveDisposition(.restore, shiftID: original.id, jobID: job.id, now: later)
+        try close(reopened)
+        let restored = try await makeStack(storeURL: url, stacks: &stacks)
+        let active = try #require(try ShiftStorage(stack: restored).loadAll(forJobID: job.id).first)
+        #expect(active.id == original.id)
+        #expect(active.start == laterStart)
+        #expect(active.end == laterEnd)
+        #expect(active.archiveDisposition == .forceActive)
+        #expect(!((try #require(ShiftArchivePolicy(timeZone: zone, now: later))).isArchived(active)))
+    }
+
+    @Test
+    func archiveNoOpsDoNotSaveAndFailedSaveRollsBack() async throws {
+        let url = try makeTemporaryStoreURL()
+        var stacks: [CoreDataStack] = []
+        defer { removeTemporaryStoreDirectory(for: url, stacks: stacks) }
+        let stack = try await makeStack(storeURL: url, stacks: &stacks)
+        let job = try makeJob()
+        try JobStorage(stack: stack).save(job)
+        let original = try makeShift()
+        let storage = ShiftStorage(stack: stack)
+        try storage.save(original, forJobID: job.id)
+        let selected = try #require(stack.viewContext.persistentStoreCoordinator?.persistentStores.first?.url)
+        try close(stack)
+        let coordinator = try #require(stack.viewContext.persistentStoreCoordinator)
+        _ = try coordinator.addPersistentStore(
+            ofType: NSSQLiteStoreType, configurationName: nil, at: selected,
+            options: [NSReadOnlyPersistentStoreOption: true]
+        )
+        let historical = original.end.addingTimeInterval(40 * 86_400)
+        try storage.changeArchiveDisposition(.archive, shiftID: original.id, jobID: job.id, now: historical)
+        try storage.changeArchiveDisposition(.restore, shiftID: original.id, jobID: job.id, now: original.end)
+        try storage.changeArchiveDisposition(.resetToAutomatic, shiftID: original.id, jobID: job.id, now: historical)
+        #expect(try storage.loadAll(forJobID: job.id) == [original])
+        do {
+            try storage.changeArchiveDisposition(.archive, shiftID: original.id, jobID: job.id, now: original.end)
+            Issue.record("A read-only SQLite accepted an archive write")
+        } catch ShiftStorageError.saveFailed {}
+        #expect(!stack.viewContext.hasChanges)
+        #expect(try storage.loadAll(forJobID: job.id) == [original])
+        try close(stack)
+        let reopened = try await makeStack(storeURL: url, stacks: &stacks)
+        #expect(try ShiftStorage(stack: reopened).loadAll(forJobID: job.id) == [original])
+    }
+
+    @Test(arguments: [nil, "unexpected"] as [String?])
+    func archiveDispositionDecodeFailsClosed(_ raw: String?) async throws {
+        let url = try makeTemporaryStoreURL()
+        var stacks: [CoreDataStack] = []
+        defer { removeTemporaryStoreDirectory(for: url, stacks: stacks) }
+        let stack = try await makeStack(storeURL: url, stacks: &stacks)
+        let job = try makeJob()
+        try JobStorage(stack: stack).save(job)
+        let original = try makeShift()
+        let storage = ShiftStorage(stack: stack)
+        try storage.save(original, forJobID: job.id)
+        let row = try #require(try fetchShifts(in: stack.viewContext).first)
+        row.setPrimitiveValue(raw, forKey: "archiveDisposition")
+        do {
+            _ = try storage.loadAll(forJobID: job.id)
+            Issue.record("Invalid archive disposition was decoded")
+        } catch ShiftStorageError.corruptedData(.invalidArchiveDisposition(let id, let value)) {
+            #expect(id == original.id)
+            #expect(value == raw)
+        }
+    }
+
+    @Test
+    func archiveRejectsPendingChangesAndArchivedJob() async throws {
+        let url = try makeTemporaryStoreURL()
+        var stacks: [CoreDataStack] = []
+        defer { removeTemporaryStoreDirectory(for: url, stacks: stacks) }
+        let stack = try await makeStack(storeURL: url, stacks: &stacks)
+        let job = try makeJob()
+        let jobs = JobStorage(stack: stack)
+        try jobs.save(job)
+        let shift = try makeShift()
+        let storage = ShiftStorage(stack: stack)
+        try storage.save(shift, forJobID: job.id)
+        let owner = try #require(try fetchOnlyJob(in: stack.viewContext))
+        owner.name = "Pending edit"
+        do {
+            try storage.changeArchiveDisposition(.archive, shiftID: shift.id, jobID: job.id, now: shift.end)
+            Issue.record("Archive wrote with pending changes")
+        } catch ShiftStorageError.pendingContextChanges {}
+        #expect(owner.name == "Pending edit")
+        #expect(stack.viewContext.hasChanges)
+        stack.viewContext.rollback()
+
+        try storage.changeArchiveDisposition(.archive, shiftID: shift.id, jobID: job.id, now: shift.end)
+        try jobs.archiveJob(id: job.id)
+        do {
+            try storage.changeArchiveDisposition(.restore, shiftID: shift.id, jobID: job.id, now: shift.end)
+            Issue.record("Restore wrote in an archived Job")
+        } catch ShiftStorageError.jobArchived(let id) { #expect(id == job.id) }
+        try jobs.restoreJob(id: job.id)
+        #expect(try storage.loadAll(forJobID: job.id).first?.archiveDisposition == .forceArchived)
+        #expect(!stack.viewContext.hasChanges)
+    }
+
+    private enum ArchiveIdentityFailure: CaseIterable {
+        case foreignJob, noJob, noWorkType, duplicateShift, duplicateJob
+    }
+
+    @Test(arguments: ArchiveIdentityFailure.allCases)
+    private func archiveRejectsInvalidOwnershipOrIdentity(_ failure: ArchiveIdentityFailure) async throws {
+        let url = try makeTemporaryStoreURL()
+        var stacks: [CoreDataStack] = []
+        defer { removeTemporaryStoreDirectory(for: url, stacks: stacks) }
+        let stack = try await makeStack(storeURL: url, stacks: &stacks)
+        let context = stack.viewContext
+        let a = try insertPersistedJob(id: canonicalWorkTypeID, in: context)
+        _ = try insertPersistedJob(id: multiJobID, in: context)
+        try context.save()
+        let shift = try makeShift()
+        let storage = ShiftStorage(stack: stack)
+        try storage.save(shift, forJobID: canonicalWorkTypeID)
+        let entity = try #require(try fetchShifts(in: context).first)
+        switch failure {
+        case .foreignJob:
+            break
+        case .noJob:
+            entity.setPrimitiveValue(nil, forKey: "job")
+        case .noWorkType:
+            entity.setPrimitiveValue(nil, forKey: "workType")
+        case .duplicateShift:
+            _ = try insertShiftEntity(id: shift.id, job: a.job, workType: a.workType,
+                                      start: shift.start, end: shift.end, in: context)
+            try context.save()
+        case .duplicateJob:
+            _ = try insertPersistedJob(id: canonicalWorkTypeID, in: context)
+            try context.save()
+        }
+        let requested = failure == .foreignJob ? multiJobID : canonicalWorkTypeID
+        do {
+            try storage.changeArchiveDisposition(.archive, shiftID: shift.id, jobID: requested, now: shift.end)
+            Issue.record("Archive accepted invalid identity or ownership")
+        } catch ShiftStorageError.foreignShiftOwner(let id, let expected, let actual) {
+            #expect(failure == .foreignJob && id == shift.id && expected == multiJobID && actual == canonicalWorkTypeID)
+        } catch ShiftStorageError.corruptedData(let reason) {
+            switch reason {
+            case .missingShiftJobRelationship(let id): #expect(failure == .noJob && id == shift.id)
+            case .missingShiftWorkType(let id): #expect(failure == .noWorkType && id == shift.id)
+            case .duplicateShiftIdentity(let id): #expect(failure == .duplicateShift && id == shift.id)
+            case .duplicateJobIdentity(let id): #expect(failure == .duplicateJob && id == canonicalWorkTypeID)
+            default: Issue.record("Unexpected corruption: \(reason)")
+            }
+        }
+        #expect(entity.archiveDisposition == "automatic")
+        #expect(!context.hasChanges)
+    }
+
     private func makeShift(
         id: String = "90000000-0000-0000-0000-000000000001",
         start offset: TimeInterval = 10 * 60 * 60,

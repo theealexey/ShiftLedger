@@ -131,6 +131,53 @@ struct ShiftHistoryStateTests {
         #expect(archive.history.expandedID == nil)
     }
 
+    @Test func manualArchiveRefreshUsesSuppliedDateAndPreservesPayrollAndQueries() throws {
+        let job = try makeJob(scheduled: true)
+        let type = try #require(job.soleWorkType?.id)
+        let current = try shift(job: job, workID: type, hour: 10, length: 1)
+        let future = try Shift(jobID: job.id, workTypeID: type, start: current.end, end: current.end.addingTimeInterval(3600))
+        let rows = ShiftRows([current, future])
+        var clockReads = 0
+        func model(_ scope: OverviewViewModel.HistoryScope?) -> OverviewViewModel {
+            let model = OverviewViewModel(job: job, loadShifts: { rows.rows }, currentDate: {
+                clockReads += 1
+                return current.end
+            })
+            model.historyScope = scope
+            model.load()
+            return model
+        }
+        let home = model(nil)
+        let active = model(.active)
+        let archive = model(.archived)
+        #expect(active.archiveActions(for: current) == [.archive])
+        #expect(active.archiveActions(for: future).isEmpty)
+        active.tapHistoryRow(current.id)
+        #expect(active.applyHistoryQuery(.init(sort: .oldest)))
+        #expect(archive.applyHistoryQuery(.init(dates: .thisMonth, sort: .highest)))
+        guard case let .content(before) = home.state else { throw OverviewViewModel.Failure.loading }
+        let reads = clockReads
+        rows.rows[0] = try Shift(id: current.id, jobID: job.id, workTypeID: type,
+                                 start: current.start, end: current.end, archiveDisposition: .forceArchived)
+        for instance in [home, active, archive] { instance.reload(at: current.end) }
+        #expect(clockReads == reads)
+        #expect(active.history.selectedID == nil)
+        #expect(active.history.expandedID == nil)
+        #expect(archive.history.selectedID == nil)
+        #expect(archive.history.expandedID == nil)
+        #expect(active.history.query.sort == .oldest)
+        #expect(archive.history.query.dates == .thisMonth)
+        #expect(archive.history.query.sort == .highest)
+        #expect(archive.history.visible.map(\.shift.id) == [current.id])
+        #expect(archive.archiveActions(for: rows.rows[0]) == [.restore, .resetToAutomatic])
+        #expect(home.archivedShiftIDs == [current.id])
+        guard case let .content(after) = home.state else { throw OverviewViewModel.Failure.loading }
+        #expect(after.selectedPeriod == before.selectedPeriod)
+        #expect(after.selectedShiftID == before.selectedShiftID)
+        #expect(after.expectedBreakdown?.expectedGross == before.expectedBreakdown?.expectedGross)
+        #expect(after.shiftHistoryBreakdowns.map(\.shift.id) == before.shiftHistoryBreakdowns.map(\.shift.id))
+    }
+
     private func makeJob(scheduled: Bool) throws -> Job {
         try Job(currencyCode: "EUR", timeZoneIdentifier: "Europe/Stockholm", basePayBasis: .hourly,
                 payCalculationCycle: scheduled ? .scheduled(.calendarMonthly) : .perShift,

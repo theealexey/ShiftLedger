@@ -139,6 +139,12 @@ final class SL571JobRestoreUITests: XCTestCase {
             capture(russian ? "overnight-archive-ru-axxxl" : "overnight-archive-en", in: app)
             XCTAssertTrue(app.buttons["shiftHistory.searchOptions"].isHittable)
             XCTAssertTrue(app.buttons["archive.history.restore"].isHittable)
+            let mutationTitles = russian
+                ? ["Архивировать смену", "Восстановить смену", "По правилам автоархива", "Редактировать смену", "Удалить смену"]
+                : ["Archive shift", "Restore shift", "Reset to automatic", "Edit shift", "Delete Shift"]
+            for title in mutationTitles {
+                XCTAssertFalse(app.buttons[title].exists)
+            }
             if russian {
                 table.swipeUp(velocity: .slow)
                 capture("overnight-archive-break-ru-axxxl", in: app)

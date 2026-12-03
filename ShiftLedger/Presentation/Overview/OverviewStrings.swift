@@ -13,6 +13,38 @@ enum OverviewStrings {
     static var shiftSectionPrefix: String {
         String(localized: "overview.shiftSection.prefix", table: "Localizable")
     }
+    static func archiveActionTitle(_ action: OverviewViewModel.ArchiveAction) -> String {
+        switch action {
+        case .archive: String(localized: "shiftArchive.action.archive")
+        case .restore: String(localized: "shiftArchive.action.restore")
+        case .resetToAutomatic: String(localized: "shiftArchive.action.automatic")
+        }
+    }
+
+    static var compactEdit: String { String(localized: "shiftArchive.compact.edit") }
+    static var compactArchiveOptions: String { String(localized: "shiftArchive.compact.options") }
+    static func compactArchiveAction(_ action: OverviewViewModel.ArchiveAction) -> String {
+        switch action {
+        case .archive: String(localized: "shiftArchive.compact.archive")
+        case .restore: String(localized: "shiftArchive.compact.restore")
+        case .resetToAutomatic: archiveActionTitle(action)
+        }
+    }
+
+    static func archiveActionCompleted(_ action: OverviewViewModel.ArchiveAction) -> String {
+        switch action {
+        case .archive: String(localized: "shiftArchive.completed.archive")
+        case .restore: String(localized: "shiftArchive.completed.restore")
+        case .resetToAutomatic: String(localized: "shiftArchive.completed.automatic")
+        }
+    }
+
+    static var archiveOptions: String { String(localized: "shiftArchive.action.options") }
+    static var archiveWriteErrorTitle: String { String(localized: "shiftArchive.error.write.title") }
+    static var archiveWriteErrorMessage: String { String(localized: "shiftArchive.error.write.message") }
+    static var archiveReloadTitle: String { String(localized: "shiftArchive.error.reload.title") }
+    static var archiveReloadMessage: String { String(localized: "shiftArchive.error.reload.message") }
+
     static var activeShifts: String { String(localized: "shiftArchive.active.title") }
     static var openActiveShifts: String { String(localized: "shiftArchive.openActive") }
     static var noActiveShifts: String { String(localized: "shiftArchive.active.empty") }

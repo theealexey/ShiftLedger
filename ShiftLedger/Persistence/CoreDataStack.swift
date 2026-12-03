@@ -22,7 +22,7 @@ final class CoreDataStack {
     }
 
     static func load(storeURL: URL? = nil) async throws -> CoreDataStack {
-        let container = NSPersistentContainer(name: "ShiftLedger", managedObjectModel: try PayRateStoreMigrator.model(version: 7))
+        let container = NSPersistentContainer(name: "ShiftLedger", managedObjectModel: try PayRateStoreMigrator.model(version: 8))
         guard let defaultURL = container.persistentStoreDescriptions.first?.url else {
             throw CoreDataStackError.missingStoreLocation
         }

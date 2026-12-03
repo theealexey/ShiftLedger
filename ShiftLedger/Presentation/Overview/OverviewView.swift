@@ -24,6 +24,7 @@ final class OverviewView: UIView, UIScrollViewDelegate {
         var isSelected: Bool
         var isExpanded: Bool
         let accessibilityLabel: String
+        var archiveActions: [OverviewViewModel.ArchiveAction] = []
     }
 
     var onPreviousPeriodTapped: (() -> Void)?
@@ -31,6 +32,7 @@ final class OverviewView: UIView, UIScrollViewDelegate {
     var onPeriodTapped: ((PayCalculationPeriod) -> Void)?
     var onShiftCardTapped: ((UUID) -> Void)?
     var onEditShiftTapped: ((UUID) -> Void)?
+    var onShiftArchiveAction: ((UUID, OverviewViewModel.ArchiveAction) -> Bool)?
     var onDeleteRecentShift: ((UUID) -> Bool)?
     var onCheckPaycheckTapped: (() -> Void)?
     var onAddShiftTapped: (() -> Void)?
@@ -248,6 +250,19 @@ final class OverviewView: UIView, UIScrollViewDelegate {
         }
     }
 
+    func focusHistoryAfterArchiveChange(id: UUID, neighboringID: UUID?) {
+        guard window != nil else { return }
+        if shiftStack.rowView(with: id) != nil {
+            focusShiftCard(with: id)
+        } else if let neighboringID {
+            focusShiftCard(with: neighboringID)
+        } else {
+            layoutIfNeeded()
+            scrollView.scrollRectToVisible(shiftCountStack.convert(shiftCountStack.bounds, to: scrollView), animated: false)
+            UIAccessibility.post(notification: .layoutChanged, argument: shiftCountStack)
+        }
+    }
+
     var showsShiftHistoryOnly = false {
         didSet {
             guard showsShiftHistoryOnly, !oldValue else { return }
@@ -269,6 +284,7 @@ final class OverviewView: UIView, UIScrollViewDelegate {
         section.onShowArchivedShifts = { [weak self] in self?.onShowArchivedShifts?() }
         section.onShowSavedShifts = { [weak self] in self?.onShowSavedShifts?() }
         section.onEditShift = { [weak self] in self?.onEditShiftTapped?($0) }
+        section.onArchiveShift = { [weak self] id in self?.onShiftArchiveAction?(id, .archive) ?? false }
         section.onDeleteShift = { [weak self] id in self?.onDeleteRecentShift?(id) ?? false }
         homeShifts = section
 
@@ -852,7 +868,8 @@ final class OverviewView: UIView, UIScrollViewDelegate {
         shiftStack.render(
             cards,
             onCardTapped: onShiftCardTapped,
-            onEditTapped: onEditShiftTapped
+            onEditTapped: onEditShiftTapped,
+            onArchiveAction: onShiftArchiveAction
         )
 
         shiftHistoryEmptyLabel.isHidden = cards.isEmpty == false

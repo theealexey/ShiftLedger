@@ -72,7 +72,7 @@ final class SL572ShiftArchiveUITests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Search settings")).firstMatch.tap()
         let filter = app.scrollViews["shiftHistory.filterScroll"]
         XCTAssertTrue(filter.waitForExistence(timeout: 8))
-        XCTAssertFalse(app.buttons["shiftHistory.date.month"].exists)
+        XCTAssertTrue(app.buttons["shiftHistory.date.month"].exists)
         XCTAssertTrue(app.buttons["shiftHistory.date.all"].exists)
         XCTAssertTrue(app.buttons["shiftHistory.date.custom"].exists)
         shot("573-current-job-filter", app)

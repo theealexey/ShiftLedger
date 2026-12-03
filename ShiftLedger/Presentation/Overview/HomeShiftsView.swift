@@ -4,6 +4,7 @@ final class HomeShiftsView: UIStackView, UITableViewDataSource, UITableViewDeleg
     var onShowArchivedShifts: (() -> Void)?
     var onShowSavedShifts: (() -> Void)?
     var onEditShift: ((UUID) -> Void)?
+    var onArchiveShift: ((UUID) -> Bool)?
     var onDeleteShift: ((UUID) -> Bool)?
 
     private let saved = HomeShiftButton(symbol: "briefcase")
@@ -136,6 +137,8 @@ final class HomeShiftsView: UIStackView, UITableViewDataSource, UITableViewDeleg
         let card = cards[indexPath.row]
         cell.configure(card, spacing: spacing(after: indexPath.row), onEdit: { [weak self] in
             self?.requestEdit(card.id)
+        }, onArchive: { [weak self] in
+            self?.requestArchive(card.id) ?? false
         }, onDelete: { [weak self] in
             self?.requestDelete(card.id) ?? false
         })
@@ -158,7 +161,16 @@ final class HomeShiftsView: UIStackView, UITableViewDataSource, UITableViewDeleg
             complete(self?.requestDelete(id) ?? false)
         }
         action.image = UIImage(systemName: "trash")
-        let configuration = UISwipeActionsConfiguration(actions: [action])
+        var actions = [action]
+        if cards[indexPath.row].archiveActions.contains(.archive), onArchiveShift != nil {
+            let archive = UIContextualAction(style: .normal, title: OverviewStrings.archiveActionTitle(.archive)) { [weak self] _, _, complete in
+                complete(self?.requestArchive(id) ?? false)
+            }
+            archive.image = UIImage(systemName: "archivebox")
+            archive.backgroundColor = .systemBlue
+            actions.insert(archive, at: 0)
+        }
+        let configuration = UISwipeActionsConfiguration(actions: actions)
         configuration.performsFirstActionWithFullSwipe = false
         return configuration
     }
@@ -175,6 +187,11 @@ final class HomeShiftsView: UIStackView, UITableViewDataSource, UITableViewDeleg
     private func requestEdit(_ id: UUID) {
         guard cards.contains(where: { $0.id == id }) else { return }
         onEditShift?(id)
+    }
+
+    private func requestArchive(_ id: UUID) -> Bool {
+        guard cards.contains(where: { $0.id == id && $0.archiveActions.contains(.archive) }) else { return false }
+        return onArchiveShift?(id) ?? false
     }
 
     private func requestDelete(_ id: UUID) -> Bool {
@@ -216,17 +233,25 @@ private final class HomeRecentShiftCell: UITableViewCell {
     required init?(coder: NSCoder) { nil }
 
     func configure(_ card: OverviewView.ShiftCard, spacing: CGFloat,
-                   onEdit: @escaping () -> Void, onDelete: @escaping () -> Bool) {
+                   onEdit: @escaping () -> Void, onArchive: @escaping () -> Bool, onDelete: @escaping () -> Bool) {
         cardView.update(card: card)
         bottom?.constant = -spacing
         accessibilityIdentifier = "home.recentShift.\(card.id.uuidString)"
         accessibilityLabel = cardView.accessibilityLabel
         self.onEdit = onEdit
         let identifier = accessibilityIdentifier
-        accessibilityCustomActions = [UIAccessibilityCustomAction(name: EditShiftStrings.delete) { [weak self] _ in
+        var actions: [UIAccessibilityCustomAction] = []
+        if card.archiveActions.contains(.archive) {
+            actions.append(UIAccessibilityCustomAction(name: OverviewStrings.archiveActionTitle(.archive)) { [weak self] _ in
+                guard let self, self.accessibilityIdentifier == identifier else { return false }
+                return onArchive()
+            })
+        }
+        actions.append(UIAccessibilityCustomAction(name: EditShiftStrings.delete) { [weak self] _ in
             guard let self, self.accessibilityIdentifier == identifier else { return false }
             return onDelete()
-        }]
+        })
+        accessibilityCustomActions = actions
     }
 
     override func accessibilityActivate() -> Bool {

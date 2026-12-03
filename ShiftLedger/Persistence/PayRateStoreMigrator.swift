@@ -24,6 +24,13 @@ struct PayRateStoreMigrator {
         case beforeValidation(URL)
         case beforeActivation
         case afterActivation
+        case beforeV8SourceIntent
+        case duringV8Backup
+        case duringV8CandidateCreation
+        case beforeV8Validation(URL)
+        case afterV8Validation
+        case beforeV8Activation
+        case afterV8Activation
     }
 
     private enum Attribute: Equatable, Sendable {
@@ -72,7 +79,20 @@ struct PayRateStoreMigrator {
         try await withCheckedThrowingContinuation { continuation in
             queue.async {
                 continuation.resume(with: Result {
-                    try Self(checkpoint: checkpoint).resolve(original: original)
+                    try Self(checkpoint: checkpoint).resolveV8(original: original)
+                })
+            }
+        }
+    }
+
+    static func resolveV7(
+        original: URL,
+        checkpoint: @escaping @Sendable (Checkpoint) throws -> Void = { _ in }
+    ) async throws -> URL {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async {
+                continuation.resume(with: Result {
+                    try Self(checkpoint: checkpoint).resolveV7(original: original)
                 })
             }
         }
@@ -89,7 +109,186 @@ struct PayRateStoreMigrator {
         }
     }
 
-    private func resolve(original: URL) throws -> URL {
+    // V7's published generation stays intact. The V8 publication record survives
+    // loss of the active directory, so a missing V8 cannot roll back to V7.
+    private func resolveV8(original: URL) throws -> URL {
+        let v7 = try Self.model(version: 7)
+        let v8 = try Self.model(version: 8)
+        let workspace = Self.workspace(for: original)
+        let active = workspace.appendingPathComponent("active-v8", isDirectory: true)
+        let staging = workspace.appendingPathComponent("staging-v8", isDirectory: true)
+        let publication = workspace.appendingPathComponent("v8-publication")
+        let publicationExists = try exists(publication)
+        if try exists(active) {
+            guard publicationExists, try !exists(staging) else {
+                throw PayRateStoreMigrationError.incompleteMigration(active)
+            }
+            let selected = try selectedStore(in: active, model: v8)
+            guard try storeGeneration(at: selected) == String(contentsOf: publication, encoding: .utf8) else {
+                throw PayRateStoreMigrationError.invalidSelection(publication)
+            }
+            return selected
+        }
+        if publicationExists, try !exists(staging) {
+            throw PayRateStoreMigrationError.selectedStoreMissing(active)
+        }
+
+        let selectedV7 = workspace.appendingPathComponent("active", isDirectory: true)
+        let source: URL?
+        if try exists(selectedV7) {
+            source = try selectedStore(in: selectedV7, model: v7)
+        } else if try exists(staging) {
+            guard try !hasStoreFiles(original),
+                  try !exists(workspace.appendingPathComponent("staging")) else {
+                throw PayRateStoreMigrationError.incompleteMigration(staging)
+            }
+            source = nil
+        } else if try hasStoreFiles(original) || exists(workspace.appendingPathComponent("staging")) {
+            source = try resolveV7(original: original)
+        } else {
+            guard try directoryEntriesIfPresent(workspace).isEmpty else {
+                throw PayRateStoreMigrationError.incompleteMigration(workspace)
+            }
+            source = nil
+        }
+
+        let sourceGeneration = try source.map { "v7:" + (try storeGeneration(at: $0)) } ?? "fresh"
+        let intent = staging.appendingPathComponent("source-generation")
+        let candidate = staging.appendingPathComponent(Self.storeName)
+        let selector = staging.appendingPathComponent(Self.selectorName)
+        let backupFolder = staging.appendingPathComponent("backup", isDirectory: true)
+        let pendingBackup = staging.appendingPathComponent("backup-pending", isDirectory: true)
+        let backup = backupFolder.appendingPathComponent(Self.storeName)
+        let entries = try directoryEntriesIfPresent(staging)
+        let permitted = Set(["source-generation", Self.selectorName])
+            .union(Self.sqliteEntries(Self.storeName))
+            .union(source == nil ? [] : ["backup", "backup-pending"])
+        guard entries.isSubset(of: permitted) else {
+            throw PayRateStoreMigrationError.incompleteMigration(staging)
+        }
+        if try exists(intent) {
+            guard try String(contentsOf: intent, encoding: .utf8) == sourceGeneration else {
+                throw PayRateStoreMigrationError.incompleteMigration(intent)
+            }
+        } else {
+            guard entries.isEmpty, !publicationExists else {
+                throw PayRateStoreMigrationError.incompleteMigration(staging)
+            }
+            try files.createDirectory(at: staging, withIntermediateDirectories: true)
+            try checkpoint(.beforeV8SourceIntent)
+            try sourceGeneration.write(to: intent, atomically: true, encoding: .utf8)
+        }
+
+        let resumed = try exists(selector)
+        guard !publicationExists || resumed else {
+            throw PayRateStoreMigrationError.incompleteMigration(staging)
+        }
+        let reference: [String: [Identity: Record]]
+        if let source {
+            let hasBackup = try exists(backupFolder)
+            let hasPendingBackup = try exists(pendingBackup)
+            if !hasBackup {
+                guard !resumed, try !hasStoreFiles(candidate) else {
+                    throw PayRateStoreMigrationError.incompleteMigration(staging)
+                }
+                if hasPendingBackup {
+                    // A pending backup is confined to this unselected staging directory.
+                    guard try directoryEntriesIfPresent(pendingBackup).isSubset(of: Self.sqliteEntries(Self.storeName)) else {
+                        throw PayRateStoreMigrationError.incompleteMigration(pendingBackup)
+                    }
+                    try files.removeItem(at: pendingBackup)
+                }
+                _ = try createBackup(source, in: staging, backupFolder: backupFolder) {
+                    try checkpoint(.duringV8Backup)
+                }
+            } else if hasPendingBackup {
+                throw PayRateStoreMigrationError.incompleteMigration(staging)
+            }
+            guard try directoryEntriesIfPresent(backupFolder).isSubset(of: Self.sqliteEntries(Self.storeName)) else {
+                throw PayRateStoreMigrationError.incompleteMigration(backupFolder)
+            }
+            reference = try validate(backup, model: v7, legacy: false)
+            try verifyV8Source(source, generation: sourceGeneration, matches: reference, model: v7)
+        } else {
+            reference = Dictionary(uniqueKeysWithValues: v8.entities.compactMap { entity in
+                entity.name.map { ($0, [Identity: Record]()) }
+            })
+        }
+
+        if resumed {
+            _ = try selectedStore(in: staging, model: v8)
+        } else {
+            // An interrupted migration can leave bytes that Core Data cannot open.
+            // These are only the known files of an unpublished, unvalidated candidate.
+            for name in Self.sqliteEntries(Self.storeName) {
+                let file = staging.appendingPathComponent(name)
+                guard try exists(file) else { continue }
+                guard try files.attributesOfItem(atPath: file.path)[.type] as? FileAttributeType == .typeRegular else {
+                    throw PayRateStoreMigrationError.incompleteMigration(file)
+                }
+                try files.removeItem(at: file)
+            }
+            try checkpoint(.duringV8CandidateCreation)
+            if source != nil {
+                let mapping = try NSMappingModel.inferredMappingModel(forSourceModel: v7, destinationModel: v8)
+                try migrate(backup, from: v7, to: candidate, model: v8, mapping: mapping)
+            } else {
+                try withContext(v8, at: candidate) { _ in }
+            }
+            try checkpoint(.beforeV8Validation(candidate))
+        }
+        let destination = try validate(candidate, model: v8, legacy: false, migratingArchiveDisposition: true)
+        guard destination == reference else { throw PayRateStoreMigrationError.destinationDiffers }
+        if !resumed {
+            try Self.storeName.write(to: selector, atomically: true, encoding: .utf8)
+            try checkpoint(.afterV8Validation)
+        }
+        let candidateGeneration = try storeGeneration(at: candidate)
+        if publicationExists {
+            guard try String(contentsOf: publication, encoding: .utf8) == candidateGeneration else {
+                throw PayRateStoreMigrationError.invalidSelection(publication)
+            }
+        } else {
+            try candidateGeneration.write(to: publication, atomically: true, encoding: .utf8)
+        }
+
+        try checkpoint(.beforeV8Activation)
+        if let source {
+            try verifyV8Source(source, generation: sourceGeneration, matches: reference, model: v7)
+        } else {
+            guard try !hasStoreFiles(original), try !exists(selectedV7),
+                  try !exists(workspace.appendingPathComponent("staging")) else {
+                throw PayRateStoreMigrationError.incompleteMigration(staging)
+            }
+        }
+        do {
+            try files.moveItem(at: staging, to: active)
+        } catch {
+            throw PayRateStoreMigrationError.activationFailed(underlying: error)
+        }
+        try checkpoint(.afterV8Activation)
+        return try selectedStore(in: active, model: v8)
+    }
+
+    private func storeGeneration(at url: URL) throws -> String {
+        guard try exists(url) else { throw PayRateStoreMigrationError.selectedStoreMissing(url) }
+        let metadata = try NSPersistentStoreCoordinator.metadataForPersistentStore(ofType: NSSQLiteStoreType, at: url)
+        guard let generation = metadata[NSStoreUUIDKey] as? String, !generation.isEmpty else {
+            throw PayRateStoreMigrationError.invalidSelection(url)
+        }
+        return generation
+    }
+
+    private func verifyV8Source(
+        _ source: URL, generation: String, matches reference: [String: [Identity: Record]], model: NSManagedObjectModel
+    ) throws {
+        guard try selectedStore(in: source.deletingLastPathComponent(), model: model) == source,
+              try "v7:" + storeGeneration(at: source) == generation,
+              try validate(source, model: model, legacy: false, readOnly: true) == reference
+        else { throw PayRateStoreMigrationError.destinationDiffers }
+    }
+
+    private func resolveV7(original: URL) throws -> URL {
         let current = try Self.model(version: 7)
         let workspace = Self.workspace(for: original)
         let active = workspace.appendingPathComponent("active", isDirectory: true)
@@ -254,7 +453,9 @@ struct PayRateStoreMigrator {
         return url
     }
 
-    private func createBackup(_ original: URL, in staging: URL, backupFolder: URL) throws -> URL {
+    private func createBackup(
+        _ original: URL, in staging: URL, backupFolder: URL, beforePublication: () throws -> Void = {}
+    ) throws -> URL {
         let backup = backupFolder.appendingPathComponent(Self.storeName)
         if try exists(backupFolder) {
             guard try directoryEntriesIfPresent(backupFolder).isSubset(of: Self.sqliteEntries(Self.storeName)),
@@ -273,6 +474,11 @@ struct PayRateStoreMigrator {
             try files.createDirectory(at: pending, withIntermediateDirectories: true)
             let (_, model) = try sourceModel(at: original)
             try clone(original, to: pending.appendingPathComponent(Self.storeName), model: model)
+        } catch {
+            throw PayRateStoreMigrationError.backupFailed(underlying: error)
+        }
+        try beforePublication()
+        do {
             try files.moveItem(at: pending, to: backupFolder)
             return backup
         } catch {
@@ -284,7 +490,16 @@ struct PayRateStoreMigrator {
         guard try !hasStoreFiles(destination) else {
             throw PayRateStoreMigrationError.recoveryDestinationOccupied(destination)
         }
-        let backup = Self.workspace(for: original).appendingPathComponent("active/backup/\(Self.storeName)")
+        let workspace = Self.workspace(for: original)
+        let v8 = workspace.appendingPathComponent("active-v8", isDirectory: true)
+        let publication = workspace.appendingPathComponent("v8-publication")
+        let backup: URL
+        if try exists(publication) || exists(v8) {
+            // Export the pre-V8 source, including writes made after V7 activation.
+            backup = v8.appendingPathComponent("backup/\(Self.storeName)")
+        } else {
+            backup = workspace.appendingPathComponent("active/backup/\(Self.storeName)")
+        }
         guard try exists(backup) else { throw PayRateStoreMigrationError.selectedStoreMissing(backup) }
         let (version, model) = try sourceModel(at: backup)
         try clone(backup, to: destination, model: model)
@@ -296,7 +511,7 @@ struct PayRateStoreMigrator {
         let metadata = try NSPersistentStoreCoordinator.metadataForPersistentStore(
             ofType: NSSQLiteStoreType, at: url
         )
-        for version in (1...7).reversed() {
+        for version in (1...8).reversed() {
             let model = try Self.model(version: version)
             if model.isConfiguration(withName: nil, compatibleWithStoreMetadata: metadata) {
                 return (version, model)
@@ -362,11 +577,12 @@ struct PayRateStoreMigrator {
     }
 
     private func withContext<T: Sendable>(
-        _ model: NSManagedObjectModel, at url: URL,
+        _ model: NSManagedObjectModel, at url: URL, readOnly: Bool = false,
         _ body: @Sendable (NSManagedObjectContext) throws -> T
     ) throws -> T {
         let coordinator = NSPersistentStoreCoordinator(managedObjectModel: model)
-        let store = try coordinator.addPersistentStore(type: .sqlite, at: url, options: options)
+        let storeOptions = readOnly ? [NSReadOnlyPersistentStoreOption: true] : options
+        let store = try coordinator.addPersistentStore(type: .sqlite, at: url, options: storeOptions)
         let context = NSManagedObjectContext(concurrencyType: .privateQueueConcurrencyType)
         context.persistentStoreCoordinator = coordinator
         let result = context.performAndWait {
@@ -377,11 +593,14 @@ struct PayRateStoreMigrator {
         return try result.get()
     }
 
-    private func validate(_ url: URL, model: NSManagedObjectModel, legacy: Bool) throws -> [String: [Identity: Record]] {
+    private func validate(
+        _ url: URL, model: NSManagedObjectModel, legacy: Bool,
+        migratingArchiveDisposition: Bool = false, readOnly: Bool = false
+    ) throws -> [String: [Identity: Record]] {
         do {
             guard try exists(url) else { throw PayRateStoreMigrationError.selectedStoreMissing(url) }
-            return try withContext(model, at: url) { context in
-                try Self.snapshot(context: context, legacy: legacy)
+            return try withContext(model, at: url, readOnly: readOnly) { context in
+                try Self.snapshot(context: context, legacy: legacy, migratingArchiveDisposition: migratingArchiveDisposition)
             }
         } catch {
             throw PayRateStoreMigrationError.validationFailed(underlying: error)
@@ -389,7 +608,7 @@ struct PayRateStoreMigrator {
     }
 
     private static func snapshot(
-        context: NSManagedObjectContext, legacy: Bool
+        context: NSManagedObjectContext, legacy: Bool, migratingArchiveDisposition: Bool
     ) throws -> [String: [Identity: Record]] {
         guard let model = context.persistentStoreCoordinator?.managedObjectModel else {
             throw PayRateStoreMigrationError.invalidMapping
@@ -407,7 +626,12 @@ struct PayRateStoreMigrator {
                         if attribute.isOptional { continue }
                         throw PayRateStoreMigrationError.invalidGraph("\(name).\(key)")
                     }
-                    if name == "PayRateEntity", key == "amount" {
+                    if name == "ShiftEntity", key == "archiveDisposition" {
+                        guard let raw = stored as? String, let disposition = ShiftArchiveDisposition(rawValue: raw),
+                              !migratingArchiveDisposition || disposition == .automatic
+                        else { throw PayRateStoreMigrationError.invalidGraph("ShiftEntity.archiveDisposition") }
+                        if !migratingArchiveDisposition { attributes[key] = .text(raw) }
+                    } else if name == "PayRateEntity", key == "amount" {
                         if legacy, let old = stored as? NSDecimalNumber {
                             attributes[key] = .text(try PayRateDecimalCodec.encode(old.decimalValue))
                         } else if !legacy, let text = stored as? String {

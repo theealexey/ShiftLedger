@@ -8,12 +8,15 @@ final class OverviewViewController: UIViewController {
     var onCheckPaycheck: ((PayCalculationPeriod) -> Void)?
     var onEditShift: ((Shift) -> Void)?
     var onRecentShiftDeleted: (() -> Void)?
+    var onShiftArchiveChanged: ((Date) -> Bool)?
 
     private let viewModel: OverviewViewModel
     private let currencyCode: String
     private let timeZoneIdentifier: String
     private let displayLocale: Locale
     private let shiftCardMapper: OverviewShiftCardMapper
+    private let changeShiftArchive: ((OverviewViewModel.ArchiveAction, UUID, UUID, Date) throws -> Void)?
+    private var archiveReloadFailed = false
     private let deleteShift: ((UUID, UUID) -> Result<Void, EditShiftDeleteFailure>)?
     private weak var recentShiftConfirmation: UIAlertController?
     private var pendingDeletion: (shift: Shift, index: Int)?
@@ -36,12 +39,14 @@ final class OverviewViewController: UIViewController {
         currencyCode: String,
         timeZoneIdentifier: String,
         displayLocale: Locale = CurrencySelectionItem.applicationDisplayLocale,
+        changeShiftArchive: ((OverviewViewModel.ArchiveAction, UUID, UUID, Date) throws -> Void)? = nil,
         deleteShift: ((UUID, UUID) -> Result<Void, EditShiftDeleteFailure>)? = nil
     ) {
         self.viewModel = viewModel
         self.currencyCode = currencyCode
         self.timeZoneIdentifier = timeZoneIdentifier
         self.displayLocale = displayLocale
+        self.changeShiftArchive = changeShiftArchive
         self.deleteShift = deleteShift
         self.shiftCardMapper = OverviewShiftCardMapper(
             currencyCode: currencyCode,
@@ -106,6 +111,18 @@ final class OverviewViewController: UIViewController {
             viewModel.reload()
         }
         render()
+    }
+
+    func reloadAfterShiftArchiveChange(at now: Date) -> Bool {
+        historyCards = nil
+        viewModel.reload(at: now)
+        if case .content = viewModel.state {
+            archiveReloadFailed = false
+        } else {
+            archiveReloadFailed = true
+        }
+        if isViewLoaded { render() }
+        return !archiveReloadFailed
     }
 
     func reload(job: Job) {
@@ -176,6 +193,9 @@ final class OverviewViewController: UIViewController {
             }
             onEditShift?(shift)
         }
+        overviewView.onShiftArchiveAction = { [weak self] id, action in
+            self?.requestShiftArchiveAction(id, action: action) ?? false
+        }
         overviewView.onDeleteRecentShift = { [weak self] id in
             self?.requestRecentShiftDeletion(id) ?? false
         }
@@ -187,8 +207,14 @@ final class OverviewViewController: UIViewController {
         }
         overviewView.onRetryTapped = { [weak self] in
             self?.historyCards = nil
-            self?.viewModel.load()
-            self?.render()
+            guard let self else { return }
+            if archiveReloadFailed {
+                let now = viewModel.historyReferenceDate
+                _ = onShiftArchiveChanged?(now) ?? reloadAfterShiftArchiveChange(at: now)
+            } else {
+                viewModel.load()
+                render()
+            }
         }
     }
 
@@ -199,6 +225,60 @@ final class OverviewViewController: UIViewController {
                 .first(where: { $0.element.shift.id == id })
         else { return nil }
         return (match.element.shift, match.offset)
+    }
+
+    private func requestShiftArchiveAction(_ id: UUID, action: OverviewViewModel.ArchiveAction) -> Bool {
+        guard case .content = viewModel.state,
+              pendingDeletion == nil, presentedViewController == nil,
+              viewIfLoaded?.window != nil,
+              navigationController.map({ $0.topViewController === self }) ?? true,
+              let changeShiftArchive else { return false }
+        let historyIndex = viewModel.history.visible.firstIndex { $0.shift.id == id }
+        let recent = recentShift(id)
+        let shift = if let index = historyIndex { viewModel.history.visible[index].shift } else { recent?.shift }
+        guard let shift, viewModel.archiveActions(for: shift).contains(action) else { return false }
+        let now = viewModel.historyReferenceDate
+        do {
+            try changeShiftArchive(action, id, shift.jobID, now)
+        } catch {
+            presentArchiveFeedback(committed: false)
+            return false
+        }
+        let reloaded = onShiftArchiveChanged?(now) ?? reloadAfterShiftArchiveChange(at: now)
+        if !reloaded {
+            presentArchiveFeedback(committed: true)
+        } else {
+            if let historyIndex {
+                overviewView.focusHistoryAfterArchiveChange(id: id,
+                    neighboringID: viewModel.history.visible.isEmpty ? nil
+                        : viewModel.history.visible[min(historyIndex, viewModel.history.visible.count - 1)].shift.id)
+            } else if let recent {
+                overviewView.focusRecentShift(id: id, previousIndex: recent.index)
+            }
+            UIAccessibility.post(notification: .announcement, argument: OverviewStrings.archiveActionCompleted(action))
+        }
+        return true
+    }
+
+    private func presentArchiveFeedback(committed: Bool) {
+        let alert = UIAlertController(
+            title: committed ? OverviewStrings.archiveReloadTitle : OverviewStrings.archiveWriteErrorTitle,
+            message: committed ? OverviewStrings.archiveReloadMessage : OverviewStrings.archiveWriteErrorMessage,
+            preferredStyle: .alert
+        )
+        if committed {
+            alert.addAction(UIAlertAction(title: OverviewStrings.retry, style: .default) { [weak self, weak alert] _ in
+                self?.afterDismissal(of: alert) { [weak self] in
+                    guard let self else { return }
+                    let now = viewModel.historyReferenceDate
+                    if !(onShiftArchiveChanged?(now) ?? reloadAfterShiftArchiveChange(at: now)) {
+                        presentArchiveFeedback(committed: true)
+                    }
+                }
+            })
+        }
+        alert.addAction(UIAlertAction(title: EditShiftStrings.alertOK, style: .cancel))
+        present(alert, animated: true)
     }
 
     private func requestRecentShiftDeletion(_ id: UUID) -> Bool {
@@ -346,12 +426,19 @@ final class OverviewViewController: UIViewController {
 
     private func shiftCards(for content: OverviewViewModel.Content) -> [OverviewView.ShiftCard]? {
         do {
-            return try shiftCardMapper.map(
+            let cards = try shiftCardMapper.map(
                 Array(content.shiftHistoryBreakdowns.reversed()),
                 workTypeNames: content.workTypeNames,
                 selectedShiftID: content.selectedShiftID,
                 expandedShiftID: content.expandedShiftID
             )
+            guard usesHomeComposition, changeShiftArchive != nil else { return cards }
+            let eligible = viewModel.archiveEligibleShiftIDs
+            return cards.map { card in
+                var card = card
+                if eligible.contains(card.id) { card.archiveActions = [.archive] }
+                return card
+            }
         } catch {
             renderFailure(.calculation)
             return nil
@@ -400,6 +487,7 @@ final class OverviewViewController: UIViewController {
             guard var card = cache[row.shift.id] else { return nil }
             card.isSelected = card.id == history.selectedID
             card.isExpanded = card.id == history.expandedID
+            if changeShiftArchive != nil { card.archiveActions = viewModel.archiveActions(for: row.shift) }
             cards.append(card)
         }
         return cards
@@ -410,7 +498,7 @@ final class OverviewViewController: UIViewController {
         let sheet = ShiftHistoryFiltersViewController(
             query: viewModel.history.query, options: viewModel.historyWorkTypes(locale: displayLocale),
             timeZone: timeZone, currency: viewModel.historyCurrencyCode, locale: displayLocale,
-            now: viewModel.historyReferenceDate, allowsThisMonth: historyScope != .archived
+            now: viewModel.historyReferenceDate
         )
         var applied = false
         sheet.onApply = { [weak self] query in

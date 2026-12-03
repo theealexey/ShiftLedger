@@ -46,12 +46,19 @@ final class OverviewViewModel {
         case archived
     }
 
+    enum ArchiveAction {
+        case archive
+        case restore
+        case resetToAutomatic
+    }
+
     var historyScope: HistoryScope?
     var showsShiftHistoryOnly: Bool {
         get { historyScope != nil }
         set { historyScope = newValue ? .active : nil }
     }
     private(set) var archivedShiftIDs: Set<UUID> = []
+    private(set) var archiveEligibleShiftIDs: Set<UUID> = []
     var historyTimeZone: TimeZone? { TimeZone(identifier: job.timeZoneIdentifier) }
     var historyCurrencyCode: String { job.currencyCode }
     var historyReferenceDate: Date { currentDate() }
@@ -92,8 +99,21 @@ final class OverviewViewModel {
         refresh(preservingSelection: false)
     }
 
-    func reload() {
-        refresh(preservingSelection: true, selectingShiftID: nil)
+    func reload(at referenceDate: Date? = nil) {
+        refresh(preservingSelection: true, referenceDate: referenceDate)
+    }
+
+    func archiveActions(for shift: Shift) -> [ArchiveAction] {
+        let primary: ArchiveAction? = if archivedShiftIDs.contains(shift.id) {
+            .restore
+        } else if archiveEligibleShiftIDs.contains(shift.id) {
+            .archive
+        } else {
+            nil
+        }
+        var actions = primary.map { [$0] } ?? []
+        if shift.archiveDisposition != .automatic { actions.append(.resetToAutomatic) }
+        return actions
     }
 
     func reload(selectingShiftID: UUID) {
@@ -124,6 +144,7 @@ final class OverviewViewModel {
         guard case let .content(content) = state else { return false }
         let now = currentDate()
         let previousIDs = archivedShiftIDs
+        let previousEligible = archiveEligibleShiftIDs
         let previousHistory = history
         classifyHistory(content, now: now)
         if historyScope != nil, !applyHistoryQuery(history.query, now: now) {
@@ -142,13 +163,17 @@ final class OverviewViewModel {
                 publish(updatedContent)
             }
         }
-        return previousIDs != archivedShiftIDs || previousHistory != history || updatedContent != content
+        return previousIDs != archivedShiftIDs || previousEligible != archiveEligibleShiftIDs
+            || previousHistory != history || updatedContent != content
     }
 
     private func classifyHistory(_ content: Content, now: Date) {
         let policy = historyTimeZone.flatMap { ShiftArchivePolicy(timeZone: $0, now: now) }
         archivedShiftIDs = Set(content.shiftHistoryBreakdowns.compactMap { row in
             policy?.isArchived(row.shift) == true ? row.shift.id : nil
+        })
+        archiveEligibleShiftIDs = Set(content.shiftHistoryBreakdowns.compactMap { row in
+            row.shift.end <= now && !archivedShiftIDs.contains(row.shift.id) ? row.shift.id : nil
         })
     }
 
@@ -321,10 +346,13 @@ final class OverviewViewModel {
 
     private func refresh(
         preservingSelection: Bool,
-        selectingShiftID: UUID? = nil
+        selectingShiftID: UUID? = nil,
+        referenceDate: Date? = nil
     ) {
+        let now = referenceDate ?? currentDate()
         historySearchDates = nil
         archivedShiftIDs = []
+        archiveEligibleShiftIDs = []
         let loadedShifts: [Shift]
         do {
             loadedShifts = try loadShifts(job.id)
@@ -346,16 +374,15 @@ final class OverviewViewModel {
         do {
             if historyScope == nil, let selectingShiftID,
                let selectedShift = shifts.first(where: { $0.id == selectingShiftID }) {
-                try publishContent(selectingSavedShift: selectedShift)
+                try publishContent(selectingSavedShift: selectedShift, now: now)
             } else {
-                try publishRefreshedContent(preservingSelection: preservingSelection)
+                try publishRefreshedContent(preservingSelection: preservingSelection, now: now)
             }
         } catch {
             state = .failure(.calculation)
         }
 
         guard case let .content(content) = state else { return }
-        let now = currentDate()
         classifyHistory(content, now: now)
         if historyScope != nil {
             if let selectingShiftID {
@@ -371,10 +398,10 @@ final class OverviewViewModel {
         }
     }
 
-    private func publishRefreshedContent(preservingSelection: Bool) throws {
+    private func publishRefreshedContent(preservingSelection: Bool, now: Date) throws {
         switch job.payCalculationCycle {
         case .scheduled:
-            guard let currentPayPeriod = try currentScheduledPayPeriod(at: currentDate()) else {
+            guard let currentPayPeriod = try currentScheduledPayPeriod(at: now) else {
                 state = .failure(.calculation)
                 return
             }
@@ -410,16 +437,16 @@ final class OverviewViewModel {
         }
     }
 
-    private func publishContent(selectingSavedShift shift: Shift) throws {
+    private func publishContent(selectingSavedShift shift: Shift, now: Date) throws {
         selectedShiftID = shift.id
         expandedShiftID = nil
         switch job.payCalculationCycle {
         case .scheduled:
-            guard let currentPayPeriod = try currentScheduledPayPeriod(at: currentDate()),
+            guard let currentPayPeriod = try currentScheduledPayPeriod(at: now),
                   case let .scheduled(savedPayPeriod) = try job.payCalculationPeriod(for: shift),
                   savedPayPeriod.start <= currentPayPeriod.start
             else {
-                try publishRefreshedContent(preservingSelection: true)
+                try publishRefreshedContent(preservingSelection: true, now: now)
                 return
             }
 

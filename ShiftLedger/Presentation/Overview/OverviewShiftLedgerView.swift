@@ -24,7 +24,8 @@ final class OverviewShiftLedgerView: UIView {
     func render(
         _ cards: [OverviewView.ShiftCard],
         onCardTapped: ((UUID) -> Void)?,
-        onEditTapped: ((UUID) -> Void)?
+        onEditTapped: ((UUID) -> Void)?,
+        onArchiveAction: ((UUID, OverviewViewModel.ArchiveAction) -> Bool)? = nil
     ) {
         let currentIDs = Set(cards.map(\.id))
         for id in rowViews.keys.filter({ !currentIDs.contains($0) }) {
@@ -44,7 +45,8 @@ final class OverviewShiftLedgerView: UIView {
                 card,
                 showsDivider: index < cards.count - 1,
                 onCardTapped: onCardTapped,
-                onEditTapped: onEditTapped
+                onEditTapped: onEditTapped,
+                onArchiveAction: onArchiveAction
             )
             if rows.arrangedSubviews.indices.contains(index), rows.arrangedSubviews[index] === row {
                 continue
@@ -53,7 +55,7 @@ final class OverviewShiftLedgerView: UIView {
         }
         accessibilityElements = cards.flatMap { card -> [UIView] in
             guard let row = rowViews[card.id] else { return [] }
-            return row.editButton.isAccessibilityElement ? [row, row.editButton] : [row]
+            return [row] + row.expandedActionButtons.filter(\.isAccessibilityElement)
         }
     }
 
@@ -79,6 +81,10 @@ final class OverviewShiftLedgerRowView: UIControl {
     private let unpaidBreak = OverviewReceiptFieldView()
     private let rate = OverviewReceiptFieldView()
     fileprivate let editButton = UIButton(type: .system)
+    private var archivePrimaryAction: OverviewViewModel.ArchiveAction?
+    private let archiveButton = UIButton(type: .system)
+    private let archiveOptionsButton = UIButton(type: .system)
+    fileprivate var expandedActionButtons: [UIButton] { [editButton, archiveButton, archiveOptionsButton] }
     private let editChevron = UIImageView(image: UIImage(systemName: "chevron.right"))
     private let disclosure = UIImageView(image: UIImage(systemName: "chevron.right"))
     private let divider = UIView()
@@ -150,10 +156,10 @@ final class OverviewShiftLedgerRowView: UIControl {
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard bounds.contains(point), !isHidden, isUserInteractionEnabled else { return nil }
-        if !editButton.isHidden {
-            let buttonPoint = editButton.convert(point, from: self)
-            if editButton.point(inside: buttonPoint, with: event) {
-                return editButton.hitTest(buttonPoint, with: event) ?? editButton
+        for button in expandedActionButtons where !button.isHidden {
+            let buttonPoint = button.convert(point, from: self)
+            if button.point(inside: buttonPoint, with: event) {
+                return button.hitTest(buttonPoint, with: event) ?? button
             }
         }
         return self
@@ -163,7 +169,8 @@ final class OverviewShiftLedgerRowView: UIControl {
         _ card: OverviewView.ShiftCard,
         showsDivider: Bool,
         onCardTapped: ((UUID) -> Void)?,
-        onEditTapped: ((UUID) -> Void)?
+        onEditTapped: ((UUID) -> Void)?,
+        onArchiveAction: ((UUID, OverviewViewModel.ArchiveAction) -> Bool)? = nil
     ) {
         self.onCardTapped = { onCardTapped?(card.id) }
         self.onEditTapped = { onEditTapped?(card.id) }
@@ -176,13 +183,50 @@ final class OverviewShiftLedgerRowView: UIControl {
         accessibilityValue = card.isExpanded ? OverviewStrings.expanded : OverviewStrings.collapsed
         accessibilityTraits = card.isSelected ? [.button, .selected] : .button
         let canEdit = card.isExpanded && onEditTapped != nil
-        accessibilityCustomActions = canEdit
+        var customActions: [UIAccessibilityCustomAction]? = canEdit
             ? [UIAccessibilityCustomAction(
                 name: OverviewStrings.editShift,
                 target: self,
                 selector: #selector(editAccessibilityAction)
             )]
             : nil
+        let actions = card.isExpanded && onArchiveAction != nil ? card.archiveActions : []
+        let primary = actions.first { $0 != .resetToAutomatic }
+        let reset = actions.contains(.resetToAutomatic)
+        let apply: (OverviewViewModel.ArchiveAction) -> Bool = { onArchiveAction?(card.id, $0) ?? false }
+        archivePrimaryAction = primary
+        if let primary {
+            configureArchiveButton(archiveButton, title: OverviewStrings.archiveActionTitle(primary))
+            archiveButton.accessibilityLabel = OverviewStrings.archiveActionTitle(primary)
+            archiveButton.accessibilityIdentifier = "\(prefix).\(primary == .archive ? "archive" : "restore")"
+            archiveButton.removeAction(identifiedBy: UIAction.Identifier("shiftArchive.primary"), for: .touchUpInside)
+            archiveButton.addAction(UIAction(identifier: UIAction.Identifier("shiftArchive.primary")) { _ in
+                _ = apply(primary)
+            }, for: .touchUpInside)
+        }
+        archiveButton.isHidden = primary == nil
+        archiveButton.isAccessibilityElement = primary != nil
+        if reset {
+            configureArchiveButton(archiveOptionsButton, title: OverviewStrings.archiveOptions)
+            archiveOptionsButton.accessibilityLabel = OverviewStrings.archiveOptions
+            archiveOptionsButton.accessibilityIdentifier = "\(prefix).archiveOptions"
+            archiveOptionsButton.menu = UIMenu(children: [
+                UIAction(title: OverviewStrings.archiveActionTitle(.resetToAutomatic)) { _ in
+                    _ = apply(.resetToAutomatic)
+                }
+            ])
+        } else {
+            archiveOptionsButton.menu = nil
+        }
+        archiveOptionsButton.isHidden = !reset
+        archiveOptionsButton.isAccessibilityElement = reset
+        for action in actions {
+            if customActions == nil { customActions = [] }
+            customActions?.append(UIAccessibilityCustomAction(name: OverviewStrings.archiveActionTitle(action)) { _ in
+                apply(action)
+            })
+        }
+        accessibilityCustomActions = customActions
         isAccessibilityElement = true
 
         backgroundColor = card.isSelected ? ShiftLedgerColors.surfaceSelected : .clear
@@ -317,7 +361,15 @@ final class OverviewShiftLedgerRowView: UIControl {
         endpointStack.axis = .vertical
         endpointStack.spacing = 8
         [startTimeLabel, endDateLabel, endTimeLabel].forEach(endpointStack.addArrangedSubview)
-        [heading, endpointStack, summary, details, editButton].forEach(content.addArrangedSubview)
+        [heading, endpointStack, summary, details, editButton, archiveButton, archiveOptionsButton]
+            .forEach(content.addArrangedSubview)
+        archiveOptionsButton.showsMenuAsPrimaryAction = true
+        for button in [archiveButton, archiveOptionsButton] {
+            button.isHidden = true
+            let minimumHeight = button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+            minimumHeight.priority = .defaultHigh
+            minimumHeight.isActive = true
+        }
         content.setCustomSpacing(12, after: endpointStack)
         content.setCustomSpacing(20, after: summary)
         content.setCustomSpacing(20, after: details)
@@ -399,8 +451,51 @@ final class OverviewShiftLedgerRowView: UIControl {
         return ceil((text as NSString).size(withAttributes: [.font: font]).width)
     }
 
+    private func configureArchiveButton(_ button: UIButton, title: String) {
+        var config = editButton.configuration ?? .tinted()
+        config.title = title
+        config.image = UIImage(systemName: button === archiveOptionsButton ? "ellipsis" :
+            archivePrimaryAction == .restore ? "arrow.uturn.backward" : "archivebox")
+        config.imagePadding = 8
+        if button === archiveOptionsButton {
+            config.background.backgroundColor = .clear
+            config.contentInsets.trailing = 16
+        }
+        button.contentHorizontalAlignment = .leading
+        button.configuration = config
+        updateArchiveButtonTypography(button)
+    }
+
+    private func updateArchiveButtonTypography(_ button: UIButton) {
+        let headline = UIFont.preferredFont(forTextStyle: .headline, compatibleWith: traitCollection)
+        let font = UIFont.systemFont(ofSize: headline.pointSize, weight: .bold)
+        button.configuration?.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+            var attributes = attributes
+            attributes.font = font
+            return attributes
+        }
+        button.titleLabel?.numberOfLines = 0
+        button.titleLabel?.lineBreakMode = .byWordWrapping
+    }
+
     private func updateEditButtonForContentSizeCategory() {
         let accessibilitySize = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        editButton.accessibilityLabel = OverviewStrings.editShift
+        editButton.configuration?.title = accessibilitySize ? OverviewStrings.compactEdit : OverviewStrings.editShift
+        if let archivePrimaryAction, !archiveButton.isHidden {
+            archiveButton.configuration?.title = accessibilitySize
+                ? OverviewStrings.compactArchiveAction(archivePrimaryAction) : OverviewStrings.archiveActionTitle(archivePrimaryAction)
+            archiveButton.configuration?.image = accessibilitySize ? nil : UIImage(systemName: archivePrimaryAction == .restore ? "arrow.uturn.backward" : "archivebox")
+            archiveButton.configuration?.contentInsets.trailing = accessibilitySize ? 16 : 40
+        }
+        if !archiveOptionsButton.isHidden {
+            archiveOptionsButton.configuration?.title = accessibilitySize ? OverviewStrings.compactArchiveOptions : OverviewStrings.archiveOptions
+            archiveOptionsButton.configuration?.image = UIImage(systemName: "ellipsis")
+            archiveOptionsButton.configuration?.imagePlacement = accessibilitySize ? .top : .leading
+        }
+        for button in [archiveButton, archiveOptionsButton] where !button.isHidden {
+            updateArchiveButtonTypography(button)
+        }
         var configuration = editButton.configuration
         configuration?.image = accessibilitySize ? nil : UIImage(systemName: "pencil")
         configuration?.contentInsets.trailing = accessibilitySize ? 16 : 40

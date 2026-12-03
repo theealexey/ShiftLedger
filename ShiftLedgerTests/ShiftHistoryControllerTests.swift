@@ -84,6 +84,126 @@ struct ShiftHistoryControllerTests {
         #expect(!fixture.isVisible(retry))
     }
 
+    @Test func staleArchiveActionCannotWriteAfterFailedReload() throws {
+        let fixture = try Fixture()
+        fixture.nowForArchive = fixture.newer.end
+        var writes = 0
+        fixture.archiveWrite = { _, _, _, _ in writes += 1 }
+        let controller = fixture.controller
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let view = try #require(controller.view as? OverviewView)
+        let action = try #require(view.onShiftArchiveAction)
+        #expect(try fixture.visibleIDs().contains(fixture.older.id))
+        fixture.failLoads = true
+        controller.reload()
+        #expect(!action(fixture.older.id, .archive))
+        #expect(writes == 0)
+    }
+
+    @Test(arguments: [false, true])
+    func archiveWriteFailureAndCommittedReloadFailureStayDistinct(_ commits: Bool) throws {
+        let fixture = try Fixture()
+        fixture.nowForArchive = fixture.newer.end
+        var attempted = 0
+        fixture.archiveWrite = { action, shiftID, jobID, now in
+            attempted += 1
+            #expect(action == .archive)
+            #expect(shiftID == fixture.older.id)
+            #expect(jobID == fixture.job.id)
+            #expect(now == fixture.newer.end)
+            if !commits { throw ArchiveFixtureError.write }
+            fixture.rows = try fixture.rows.map { shift in
+                guard shift.id == shiftID else { return shift }
+                return try Shift(id: shift.id, jobID: shift.jobID, workTypeID: shift.workTypeID,
+                                 start: shift.start, end: shift.end, archiveDisposition: .forceArchived)
+            }
+            fixture.failLoads = true
+        }
+        let controller = fixture.controller
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        try fixture.search("Desk")
+        try fixture.sort(.oldest)
+        let query = fixture.viewModel.history.query
+        guard case let .content(before) = fixture.viewModel.state else {
+            Issue.record("Expected loaded content before archive")
+            return
+        }
+        let row = try fixture.row(fixture.older.id)
+        row.sendActions(for: .touchUpInside)
+        let view = try #require(controller.view as? OverviewView)
+        let action = try #require(view.onShiftArchiveAction)
+        #expect(action(fixture.older.id, .archive) == commits)
+        #expect(attempted == 1)
+        let alert = try #require(controller.presentedViewController as? UIAlertController)
+        #expect(alert.title == (commits ? OverviewStrings.archiveReloadTitle : OverviewStrings.archiveWriteErrorTitle))
+        #expect(alert.actions.contains { $0.title == OverviewStrings.retry } == commits)
+        if !commits {
+            let edit = try #require(fixture.find("overview.shift.\(fixture.older.id.uuidString).edit", in: row))
+            #expect(fixture.isVisible(edit))
+        } else {
+            let failedLoadCount = fixture.loadCount
+            fixture.failLoads = false
+            controller.dismiss(animated: false)
+            let retry = try #require(view.onRetryTapped)
+            retry()
+            #expect(fixture.loadCount == failedLoadCount + 1)
+            #expect(attempted == 1)
+            #expect(fixture.viewModel.history.query == query)
+            guard case let .content(after) = fixture.viewModel.state else {
+                Issue.record("Retry did not recover content")
+                return
+            }
+            #expect(after.selectedPeriod == before.selectedPeriod)
+            #expect(after.selectedShiftID == before.selectedShiftID)
+            #expect(after.shiftHistoryBreakdowns.first { $0.shift.id == fixture.older.id }?.shift.archiveDisposition == .forceArchived)
+            #expect(try fixture.visibleIDs() == [fixture.newer.id])
+        }
+    }
+
+    @Test func archiveActionsFitAt320PointsAndAccessibilityXXXL() throws {
+        let fixture = try Fixture()
+        fixture.nowForArchive = fixture.newer.end
+        fixture.archiveWrite = { _, _, _, _ in }
+        fixture.rows = [try Shift(id: fixture.older.id, jobID: fixture.job.id, workTypeID: fixture.older.workTypeID,
+                                  start: fixture.older.start, end: fixture.older.end, archiveDisposition: .forceArchived)]
+        fixture.controller.historyScope = .archived
+        fixture.controller.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 720))
+        window.rootViewController = fixture.controller
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let row = try fixture.row(fixture.older.id)
+        row.sendActions(for: .touchUpInside)
+        window.layoutIfNeeded()
+        fixture.controller.view.layoutIfNeeded()
+        let id = try #require(row.accessibilityIdentifier)
+        let buttons = try ["edit", "restore", "archiveOptions"].map { suffix in
+            try #require(fixture.find("\(id).\(suffix)", in: row) as? UIButton)
+        }
+        #expect(window.bounds.width == 320)
+        #expect(row.traitCollection.preferredContentSizeCategory == .accessibilityExtraExtraExtraLarge)
+        #expect(row.bounds.width > 0 && row.bounds.width <= 320)
+        let language = Bundle.main.preferredLocalizations.first ?? "unknown"
+        #expect(language.hasPrefix("ru") || language.hasPrefix("en"))
+        #expect(buttons[2].menu != nil && buttons[2].showsMenuAsPrimaryAction)
+        let image = UIGraphicsImageRenderer(bounds: row.bounds).image { context in
+            row.layer.render(in: context.cgContext)
+        }
+        let png = try #require(image.pngData())
+        Attachment<[UInt8]>.record(Array(png), named: "SL575-320-\(language).png")
+        let frames = buttons.map { $0.convert($0.bounds, to: row) }
+        #expect(frames.allSatisfy { $0.height >= 44 && $0.width >= 44 && row.bounds.contains($0) })
+        #expect(frames[0].maxY <= frames[1].minY && frames[1].maxY <= frames[2].minY)
+    }
+
+    private enum ArchiveFixtureError: Error { case write }
+
     @MainActor
     private final class Fixture {
         let job: Job
@@ -91,20 +211,24 @@ struct ShiftHistoryControllerTests {
         let newer: Shift
         var rows: [Shift]
         var failLoads = false
+        var loadCount = 0
+        var nowForArchive: Date?
+        var archiveWrite: ((OverviewViewModel.ArchiveAction, UUID, UUID, Date) throws -> Void)?
         private enum FixtureError: Error { case load }
         private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
-        private lazy var viewModel = OverviewViewModel(
+        lazy var viewModel = OverviewViewModel(
             job: job, loadShifts: { [unowned self] in
+                loadCount += 1
                 if failLoads { throw FixtureError.load }
                 return rows
-            }, currentDate: { [now] in now }
+            }, currentDate: { [unowned self] in nowForArchive ?? now }
         )
 
         lazy var controller: OverviewViewController = {
             let controller = OverviewViewController(viewModel: viewModel, currencyCode: job.currencyCode,
                                                     timeZoneIdentifier: job.timeZoneIdentifier,
-                                                    displayLocale: Locale(identifier: "en_US"))
+                                                    displayLocale: Locale(identifier: "en_US"), changeShiftArchive: archiveWrite)
             controller.showsShiftHistoryOnly = true
             return controller
         }()
